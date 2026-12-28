@@ -19,7 +19,9 @@
 #include "freertos/semphr.h"
 static SemaphoreHandle_t accept_lock;
 extern int status(void),jobs(void);
-extern bool submit(uint8_t*,size_t);
+extern bool submit(uint8_t*,size_t),printer_wait_idle(void);
+extern void printer_job_usb_reset(void);
+extern int64_t printer_job_usb_us(void);
 static int now(void){return esp_timer_get_time()/1000000;}
 #define PORT 631
 #else
@@ -52,7 +54,7 @@ static atomic_int jid,js,created,done;
 static atomic_bool busy;
 #ifdef ESP_PLATFORM
 static atomic_int last_net,last_cpu,last_usb;
-static int64_t usb_us;
+static int64_t usb_stall_us;
 void metrics(int *out){
  out[0]=last_net;out[1]=last_cpu;out[2]=last_usb;out[3]=busy;
 }
@@ -81,13 +83,14 @@ unsigned web_submit(U *p,size_t n){
 static bool emit(U *p,size_t n){
 #ifdef ESP_PLATFORM
  int64_t started=esp_timer_get_time();
- int before=jobs();
- if(js!=5||!submit(p,n)){free(p);return false;}
  for(int i=0;i<6000;i++){
-  if(jobs()!=before&&ready()){usb_us+=esp_timer_get_time()-started;return true;}
-  if(status()==4||js!=5)return false;
+  if(js!=5){free(p);return false;}
+  if(submit(p,n)){usb_stall_us+=esp_timer_get_time()-started;return true;}
+  int s=status();
+  if(s==4||s==0||s==5){free(p);return false;}
   vTaskDelay(pdMS_TO_TICKS(5));
  }
+ free(p);
  return false;
 #else
  static int seq;
@@ -100,7 +103,7 @@ typedef struct {
  int fd,at,end,len,used;
  int64_t wait_us;
  bool chunk,first,eof,reuse;
- U in[4096],out[6144];
+ U in[16384],out[6144];
  int pos,op,id,copies;
  char uri[96],web[80],fmt[80],media[80],sides[64],compression[32];
 } Conn;
@@ -151,6 +154,55 @@ static int body(void *arg,U *p,int n){
   left-=k;c->len-=k;p+=k;
  }
  return 1;
+}
+static int body_some(void *arg,U *p,int cap){
+ Conn *c=arg;
+ if(!c->len&&c->chunk&&!c->eof){
+  char line[128],*end;
+  if(!c->first&&(!getline_http(c,line,sizeof line)||*line))return -1;
+  c->first=false;
+  if(!getline_http(c,line,sizeof line))return -1;
+  unsigned long z=strtoul(line,&end,16);
+  if(end==line||(*end&&*end!=';')||z>MAX_REQUEST)return -1;
+  c->len=z;
+  if(!z){c->eof=true;if(!getline_http(c,line,sizeof line)||*line)return -1;}
+ }
+ if(!c->len)return 0;
+ int k=c->len<cap?c->len:cap;
+ if(c->at<c->end){
+  int avail=c->end-c->at;
+  if(k>avail)k=avail;
+  if(k>MAX_REQUEST-c->used)return -1;
+  memcpy(p,c->in+c->at,k);
+  c->at+=k;c->len-=k;c->used+=k;
+  return k;
+ }
+ if(k>MAX_REQUEST-c->used)return -1;
+ if(k>=512){
+#ifdef ESP_PLATFORM
+  int64_t t=esp_timer_get_time();
+#endif
+  int r=recv(c->fd,p,k,0);
+#ifdef ESP_PLATFORM
+  c->wait_us+=esp_timer_get_time()-t;
+#endif
+  if(r<=0)return -1;
+  c->len-=r;c->used+=r;
+  return r;
+ }
+ int want=c->chunk?(int)sizeof c->in:(c->len<(int)sizeof c->in?c->len:(int)sizeof c->in);
+#ifdef ESP_PLATFORM
+ int64_t t=esp_timer_get_time();
+#endif
+ c->at=0;c->end=recv(c->fd,c->in,want,0);
+#ifdef ESP_PLATFORM
+ c->wait_us+=esp_timer_get_time()-t;
+#endif
+ if(c->end<=0){c->end=0;return -1;}
+ if(k>c->end)k=c->end;
+ memcpy(p,c->in,k);
+ c->at=k;c->len-=k;c->used+=k;
+ return k;
 }
 static int number(U *p){return (int)((uint32_t)p[0]<<24|p[1]<<16|p[2]<<8|p[3]);}
 static bool parse(Conn *c){
@@ -274,13 +326,24 @@ static int handle(Conn *c){
  atomic_flag_clear(&lock);
 #ifdef ESP_PLATFORM
  int64_t start=esp_timer_get_time();
- c->wait_us=0;usb_us=0;
+ c->wait_us=0;usb_stall_us=0;
+ printer_job_usb_reset();
 #endif
- int result=raster(c,body,emit);
+ int result=raster(c,body_some,emit);
 #ifdef ESP_PLATFORM
+ {
+  int64_t w0=esp_timer_get_time();
+  bool flushed=printer_wait_idle();
+  usb_stall_us+=esp_timer_get_time()-w0;
+  if(result>0&&!flushed)result=-2;
+ }
  if(result>0){
-  last_net=c->wait_us/1000;last_usb=usb_us/1000;
-  last_cpu=(esp_timer_get_time()-start-c->wait_us-usb_us)/1000;
+  int64_t wall_us=esp_timer_get_time()-start;
+  int64_t cpu_us=wall_us-c->wait_us-usb_stall_us;
+  if(cpu_us<0)cpu_us=0;
+  last_net=(int)(c->wait_us/1000);
+  last_cpu=(int)(cpu_us/1000);
+  last_usb=(int)(printer_job_usb_us()/1000);
  }
 #endif
  while(atomic_flag_test_and_set(&lock)){
@@ -408,7 +471,7 @@ bool start_ipp(void){
  accept_lock=xSemaphoreCreateMutex();if(!accept_lock){close(fd);return false;}
  int workers=0;
  for(int i=0;i<4;i++)
-  if(xTaskCreatePinnedToCore(worker,"ipp",8192,(void*)(intptr_t)fd,3,NULL,1)==pdPASS)workers++;
+  if(xTaskCreatePinnedToCore(worker,"ipp",8192,(void*)(intptr_t)fd,3,NULL,0)==pdPASS)workers++;
  if(!workers||mdns_init()!=ESP_OK)return false;
  mdns_hostname_set("hp1020-hd");mdns_instance_name_set(NAME);
  return true;

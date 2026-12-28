@@ -11,7 +11,7 @@
 > 下方下载的 [V2.4.2](https://github.com/DWCD-Bingo/ESP32-PrintBridge/releases/tag/v2.4.2) 及更早版本仍按原 GPL 条款授权。第三方组件保留各自许可，详见[来源与致谢](NOTICE.md)。
 > 请勿冒充官方销售，或虚构作者授权、代言。
 
-[固件羊 V2.4.1 · C9KRM3](https://easyhey.com/share/C9KRM3) · [下载正式版](https://github.com/DWCD-Bingo/ESP32-PrintBridge/releases/tag/v2.4.2) · [支持的打印机](compatibility/README.md) · [申请适配或反馈实测](https://github.com/DWCD-Bingo/ESP32-PrintBridge/issues/new/choose) · [参与共建](CONTRIBUTING.md)
+[从零安装与打印指南（V2.4.12）](docs/INSTALL.md) · [固件羊 V2.4.1 · C9KRM3](https://easyhey.com/share/C9KRM3) · [下载正式版](https://github.com/DWCD-Bingo/ESP32-PrintBridge/releases/tag/v2.4.2) · [支持的打印机](compatibility/README.md) · [申请适配或反馈实测](https://github.com/DWCD-Bingo/ESP32-PrintBridge/issues/new/choose) · [参与共建](CONTRIBUTING.md)
 
 ## 本地开发版 · AirPrint 原生 1200 × 600 dpi 输出与 iPhone 清晰度排查总结
 
@@ -25,10 +25,11 @@
    - ESP-IDF `mdns_service_add` 会将传入的 `txt[]` 逆序写入链表，导致 `txtvers=1` 落在 TXT 末尾而非首位（不符合 Bonjour Printing 规范 §9.2.1）；
    - 同时 ESP-IDF mDNS 默认 TXT TTL 为 4500 秒（75 分钟），且 iOS PrintKit 会按主机名/端口/路径（`hp1020-s3.local.:631/ipp/print`）长期缓存旧打印机能力。仅升级固件而不刷新服务名、端点或清理手机缓存时，iPhone 会继续沿用原版 V2.4.1 的 **300 dpi** 缓存，甚至无法选中仅改名但同端点的打印机。
 
-### 最终优化版状态（V2.4.11 · 纯原生 1200 × 600 dpi）
+### 最终优化版状态（V2.4.12 · 原生 1200 × 600 dpi + 双核无损提速）
 
 - AirPrint 声明 `RS1200`（`txtvers=1` 首位）、`1200dpi` 与 `4.07 mm` 物理边距，采用单端口 `631` 的独立入口 `HP LaserJet 1020 Plus HD`（`hp1020-hd.local.:631/ipp/hd`，同时兼容既有 `/ipp/print` 队列），避免与旧版 `hp1020-s3.local.:631/ipp/print` 的 300 dpi 缓存冲突。
-- ESP32-S3 直接输出 HP 1020 Plus 原生 **1200 × 600 dpi**（`9536 × 6824`、`ZJI_VIDEO_BPP = 2`）无损 ZjStream 点阵（不做额外字重收边），兼容 600 / 300 dpi 旧队列输入；实机消融对比确认原生 1200 × 600 纸面清晰度与字重均可媲美 Mac AirPrint。详见[有线更新与验证](docs/AIRPRINT1200.md)。
+- ESP32-S3 直接输出 HP 1020 Plus 原生 **1200 × 600 dpi**（`9536 × 6824`、`ZJI_VIDEO_BPP = 2`）无损 ZjStream 点阵（不做额外字重收边），兼容 600 / 300 dpi 旧队列输入；经内部 SRAM 热状态、JBIG 热循环与 32-bit 跳零、空白行零拷贝、双核流水线、双缓冲 USB 与多页异步队列优化，单页平均转换耗时降至约 **3.7 秒**，纸面清晰度与字重均可媲美 Mac AirPrint。
+- **使用文档**：空白 ESP32-S3 从零烧录、配网、写入 HP 1020 启动固件及 macOS / iPhone 添加打印详见[从零安装与打印指南](docs/INSTALL.md)；已有 2.4.x 开发板仅覆盖 `0x10000` 升级与协议核验详见[有线更新与验证](docs/AIRPRINT1200.md)。
 
 ## 最新版 V2.4.2
 
@@ -76,10 +77,10 @@ flowchart LR
 | `compatibility/` | 人工可读与机器可读的适配记录 |
 | `tools/` | 离线安装助手、串口安装、发布打包 |
 | `tests/` | USB 标识解析、网页检查、IPP 和编码回归 |
-| `docs/` | 开发说明与内测资料 |
+| `docs/` | [从零安装与打印指南](docs/INSTALL.md)、[1200×600 更新与验证](docs/AIRPRINT1200.md)、[开发与测试](docs/DEVELOPMENT.md) |
 | `.github/` | 适配、实测、故障与合并请求模板 |
 
-[构建与测试](docs/DEVELOPMENT.md) · [安全说明](SECURITY.md) · [许可证](LICENSE) · [来源与致谢](NOTICE.md)
+[从零安装与打印](docs/INSTALL.md) · [构建与测试](docs/DEVELOPMENT.md) · [安全说明](SECURITY.md) · [许可证](LICENSE) · [来源与致谢](NOTICE.md)
 
 ## 许可与使用限制
 

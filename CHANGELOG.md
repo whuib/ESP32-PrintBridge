@@ -1,5 +1,16 @@
 # 版本记录
 
+## 2.4.12 · 无损打印速度优化与从零安装指南（未发布）
+
+- 在 ZjStream 输出与原版及 `foo2zjs` 逐字节完全一致（零画质损失）的前提下，完成 6 项全链路提速，实机 1200 × 600 dpi 单页平均转换耗时由约 6.4–6.7 秒降至约 3.7 秒：
+  - 核心 JBIG 编码状态 `Page`（~8.4 KiB）迁入内部 SRAM，非瓶颈的解码缓冲保留在 PSRAM 以兼顾内存安全余量；
+  - `jbig_ar.c` 新增 `jbig_encode_line()`，将 QM 算术编码状态寄存器化、内联 MPS 快速路径、移除逐像素 `assert()` 与函数指针回调、加入 32-bit 跳零与空白行免拷贝/免比较，并以 50 ms 时间让出替代每 32 行固定 `vTaskDelay(1)`；
+  - 新增 8 KiB 缓冲流读（`body_some`）、URF 空白行与裁切边距跳过、`dither_row` 8 像素全白/全黑快速路径；
+  - 全局开启 `-O2`（`CONFIG_COMPILER_OPTIMIZATION_PERF`）、32 KB TCP 窗口、SACK 与 TCPIP Core Locking，扩大 IPP 连接读缓冲至 16 KiB，并将 USB Bulk OUT 升级为双缓冲 `2 × 8 KiB` 流水线传输；
+  - Core 0（网络接收、URF 解包与抖动）与 Core 1（独占 JBIG 算术编码）经 128 槽无锁环形队列并行流水；
+  - USB 打印队列扩至深度 2，多页任务按精确字节数异步入队并与下一页编码并行重叠，任务末尾统一等待落纸确认。
+- 新增 [docs/INSTALL.md](docs/INSTALL.md)：完整涵盖从空白 ESP32-S3 编译烧录、配网、写入 HP 1020 官方启动固件，到 macOS 添加打印机与 iPhone AirPrint 高清打印的全流程指南。
+
 ## 2.4.11 · AirPrint 原生 1200 × 600 dpi（未发布）
 
 - AirPrint / IPP 声明 `RS1200`、`1200dpi` 与 `4.07 mm` 物理边距，解决原版 300 dpi 输出及 iOS 在 600 dpi 下纵向减半采样导致的 PDF 模糊与字重偏粗问题。

@@ -1,4 +1,4 @@
-# PrintBridge 2.4.11 · AirPrint 原生 1200 × 600 dpi 最终精简版
+# PrintBridge 2.4.12 · AirPrint 原生 1200 × 600 dpi 与无损提速版
 
 ## 成像与协议要点
 
@@ -9,11 +9,13 @@
 2. **精简实现**：
    - **原生 1200 × 600 dpi ZjStream 输出**：直接裁切 HP 1020 四边 4.064 mm 物理不可打印区（有效点阵 `9536 × 6824`、`ZJI_VIDEO_BPP = 2`、`ZJI_VIDEO_X = 4768`、`BIH xd = 9600`），与 OpenPrinting `foo2zjs -z1 -P -L0 -u192x96 -l192x96` 头及编码逐字节一致；iPhone 成对重复行 1:1 映射，真 1200 × 1200 输入仅在纵向做保边 2 合 1；实机消融对比确认无需额外字重收边算法。
    - **规范 Bonjour 与独立 AirPrint 入口**：单端口 `631`，修正 `txtvers=1` 位于 TXT 首位，广播名称 `HP LaserJet 1020 Plus HD`、独立主机名 `hp1020-hd.local.`、资源路径 `rp=ipp/hd` 与 `4.07 mm` 物理边距，避免与旧版 300 dpi 缓存冲突；同时 `631` 端口继续接受 `/ipp/print` 与 `/` 以兼容既有 Mac 队列与旧 600/300 dpi 客户端。
-   - **高分辨率传输与轻量诊断**：4 个并发 IPP worker（连接缓冲位于 PSRAM）、512 MiB 流式请求上限、30 秒 USB 提交超时；`/state` 仅保留轻量 `lastJob`（`dpi`、`outBpp`、`zjsBytes`），便于随时核验实际接收分辨率。
+   - **双核无损提速与高分辨率传输**：Core 0（收包、8 KiB 缓冲读、URF 空白行与裁切跳过、快速抖动）与 Core 1（独占 JBIG 算术编码、寄存器化热循环与 32-bit 跳零、核心 `Page` 驻留内部 SRAM）经 128 槽环形队列并行流水；全局 `-O2`、32 KB TCP 窗口、双缓冲 `2 × 8 KiB` USB Bulk 与深度 2 多页异步发送队列；4 个并发 IPP worker、512 MiB 流式请求上限、30 秒 USB 提交超时；`/state` 保留轻量 `lastJob`（`dpi`、`outBpp`、`zjsBytes`）。
 
-每页处理结构约 38 KiB，压缩缓冲区 5600 KiB（位于 PSRAM）。
+核心 JBIG 结构约 8.4 KiB（位于内部 SRAM），解码与环形队列约 200 KiB、压缩暂存区 5600 KiB（位于 PSRAM）。
 
 ## 有线更新适用范围
+
+> 如果你手上是**空白 ESP32-S3 开发板**需要从零编译、擦除烧录、配网及配置 macOS / iPhone 打印，请直接阅读 [从零安装与打印完整指南](INSTALL.md)，不要仅烧录 `0x10000`。
 
 仅限已装标准 PrintBridge 2.4.x、**当前运行分区为 factory** 的 ESP32-S3 N16R8，且未启用 Flash 加密或硬件安全启动。先在管理网页诊断区确认分区为 `factory`，切勿清空整板或写入 `0x0`。
 
