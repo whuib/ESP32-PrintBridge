@@ -32,6 +32,8 @@ cmp tests/job-1.zjs tests/job-9.zjs
 cmp tests/job-2.zjs tests/job-10.zjs
 echo "Matched monochrome PWG"
 python3 tests/bad.py
+cc -O2 tests/large.c main/drivers/hp1020/jbig_ar.c -o tests/large
+python3 tests/native600.py
 cc -O2 tests/golden.c main/drivers/hp1020/jbig_ar.c -o tests/golden
 tail -c 89600 tests/pattern.pbm | tests/golden >tests/out
 cmp tests/out tests/pattern.foo2zjs.zjs

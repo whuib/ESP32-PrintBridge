@@ -1,0 +1,38 @@
+# PrintBridge 2.4.11 · AirPrint 原生 1200 × 600 dpi 最终精简版
+
+## 成像与协议要点
+
+1. **解决 iPhone 打印发糊的三层根因**：
+   - 原版 V2.4.1 / V2.4.2 仅声明 `RS300`（300 dpi），ESP32 将 300 dpi 2×2 放大为 600 × 600 输出；
+   - iOS 在 `RS600` 下仍会成对重复扫描行（有效仅 600 × 300 dpi），只有声明 `RS1200` 才输出完整 **1200 × 600 dpi** 有效采样；
+   - ESP-IDF `mdns_service_add` 逆序插入 TXT 记录导致 `txtvers=1` 不在首位，且 iOS PrintKit 会按旧主机名与路径（`hp1020-s3.local.:631/ipp/print`）长期缓存原版 300 dpi 能力。
+2. **精简实现**：
+   - **原生 1200 × 600 dpi ZjStream 输出**：直接裁切 HP 1020 四边 4.064 mm 物理不可打印区（有效点阵 `9536 × 6824`、`ZJI_VIDEO_BPP = 2`、`ZJI_VIDEO_X = 4768`、`BIH xd = 9600`），与 OpenPrinting `foo2zjs -z1 -P -L0 -u192x96 -l192x96` 头及编码逐字节一致；iPhone 成对重复行 1:1 映射，真 1200 × 1200 输入仅在纵向做保边 2 合 1；实机消融对比确认无需额外字重收边算法。
+   - **规范 Bonjour 与独立 AirPrint 入口**：单端口 `631`，修正 `txtvers=1` 位于 TXT 首位，广播名称 `HP LaserJet 1020 Plus HD`、独立主机名 `hp1020-hd.local.`、资源路径 `rp=ipp/hd` 与 `4.07 mm` 物理边距，避免与旧版 300 dpi 缓存冲突；同时 `631` 端口继续接受 `/ipp/print` 与 `/` 以兼容既有 Mac 队列与旧 600/300 dpi 客户端。
+   - **高分辨率传输与轻量诊断**：4 个并发 IPP worker（连接缓冲位于 PSRAM）、512 MiB 流式请求上限、30 秒 USB 提交超时；`/state` 仅保留轻量 `lastJob`（`dpi`、`outBpp`、`zjsBytes`），便于随时核验实际接收分辨率。
+
+每页处理结构约 38 KiB，压缩缓冲区 5600 KiB（位于 PSRAM）。
+
+## 有线更新适用范围
+
+仅限已装标准 PrintBridge 2.4.x、**当前运行分区为 factory** 的 ESP32-S3 N16R8，且未启用 Flash 加密或硬件安全启动。先在管理网页诊断区确认分区为 `factory`，切勿清空整板或写入 `0x0`。
+
+```sh
+python -m esptool --chip esp32s3 --port PORT --baud 115200 \
+  write_flash --flash_mode dio --flash_freq 80m --flash_size 16MB \
+  0x10000 build/hp1020lan.bin
+```
+
+只写 `0x10000` 应用分区会完整保留 Wi-Fi 配置（NVS）、HP 1020 启动文件、分区表与 OTA 数据。
+
+## 核验命令
+
+```sh
+# 1. 软件与协议全量回归
+bash tests/check.sh
+
+# 2. 只读核验设备 Bonjour TXT 顺序与 IPP 能力
+dns-sd -L "HP LaserJet 1020 Plus HD" _ipp._tcp local.
+ipptool -tv ipp://BOARD_IP:631/ipp/hd /usr/share/cups/ipptool/get-printer-attributes.test \
+  | grep -E 'printer-uri-supported|printer-name|urf-supported|printer-resolution-default|media-left-margin-supported'
+```

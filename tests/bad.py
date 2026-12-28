@@ -8,9 +8,11 @@ def request(fmt,payload,code):
     data=c.getresponse().read()
     assert struct.unpack('>HHI',data[:8])==(512,code,7),data[:8]
     c.close()
-p=pathlib.Path('tests/input.pwg').read_bytes()
-request(b'application/pdf',b'%PDF-1.4',0x40a)
-request(b'image/pwg-raster',p[:1804],0x411)
-request(b'image/pwg-raster',p[:376]+bytes([255])*4+p[380:],0x411)
-request(b'image/urf',b'UNIRAST',0x411)
-print('Rejected PDF, truncated PWG, invalid dimensions and short URF')
+
+if __name__ == '__main__':
+    p=pathlib.Path('tests/input.pwg').read_bytes()
+    request(b'application/pdf',b'%PDF-1.4',0x40a)
+    request(b'image/pwg-raster',p[:1804],0x411)
+    request(b'image/pwg-raster',p[:376]+bytes([255])*4+p[380:],0x411)
+    request(b'image/urf',b'UNIRAST',0x411)
+    print('Rejected PDF, truncated PWG, invalid dimensions and short URF')

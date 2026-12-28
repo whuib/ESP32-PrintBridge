@@ -221,6 +221,14 @@ static esp_err_t report(httpd_req_t *r,bool hotspot){
  cJSON_AddNumberToObject(res,"convert_ms",t[1]);
  cJSON_AddNumberToObject(res,"usb_ms",t[2]);
  cJSON_AddBoolToObject(res,"native_busy",t[3]);
+ extern void raster_last_page(int *,int *,int *);
+ int ldpi=0,lbpp=0,lzjs=0;raster_last_page(&ldpi,&lbpp,&lzjs);
+ cJSON *lj=cJSON_AddObjectToObject(res,"lastJob");
+ if(lj){
+  cJSON_AddNumberToObject(lj,"dpi",ldpi);
+  cJSON_AddNumberToObject(lj,"outBpp",lbpp);
+  cJSON_AddNumberToObject(lj,"zjsBytes",lzjs);
+ }
  cJSON_AddBoolToObject(res,"ap",hotspot);
  cJSON_AddBoolToObject(res,"wifiRecovered",wifi_recovered);
  cJSON_AddStringToObject(res,"ip",addr);

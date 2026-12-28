@@ -1,5 +1,12 @@
 # 版本记录
 
+## 2.4.11 · AirPrint 原生 1200 × 600 dpi（未发布）
+
+- AirPrint / IPP 声明 `RS1200`、`1200dpi` 与 `4.07 mm` 物理边距，解决原版 300 dpi 输出及 iOS 在 600 dpi 下纵向减半采样导致的 PDF 模糊与字重偏粗问题。
+- 1200 dpi 输入直接输出 HP 1020 / 1018 / 1022 原生 1200 × 600 dpi ZjStream（裁切四边 4.064 mm 物理不可打印区，有效点阵 9536 × 6824，`ZJI_VIDEO_BPP = 2`，与 `foo2zjs -z1 -P -L0 -u192x96 -l192x96` 头及编码逐字节一致）；iPhone 成对重复行 1:1 无损映射，真 1200 × 1200 输入仅在纵向保边 2 合 1；保留 600 与 300 dpi 兼容路径。
+- 修复 ESP-IDF `mdns_service_add` 逆序插入导致 `txtvers=1` 不在 TXT 首位的规范问题；在单端口 `631` 下使用独立 AirPrint 广播名 `HP LaserJet 1020 Plus HD`、主机名 `hp1020-hd.local.`、路径 `rp=ipp/hd` 与新 UUID 避免命中旧版 300 dpi 缓存，同时继续兼容 `/ipp/print` 既有队列。
+- 扩展流式 IPP 请求上限至 512 MiB、USB 提交等待至 30 秒、IPP 并发工作任务至 4 个（连接缓冲位于 PSRAM），并在 `/state` 增加轻量 `lastJob`（`dpi`、`outBpp`、`zjsBytes`）及完整回归测试。
+
 ## 许可变更（未发布）
 
 - 项目自有代码自本变更起改用 PolyForm Noncommercial License 1.0.0：允许个人、学习、研究等非商业用途，禁止任何商业用途。已发布的 2.4.2 及更早版本仍为 GPL-2.0-or-later。第三方组件（JBIG-KIT、hp1020-macos-driver 衍生文件、PDF.js、tinf、qrcode-generator、ESP-IDF、mDNS）保留原许可，详见 LICENSE 与 NOTICE.md。

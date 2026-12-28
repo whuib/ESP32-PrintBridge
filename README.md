@@ -13,6 +13,23 @@
 
 [固件羊 V2.4.1 · C9KRM3](https://easyhey.com/share/C9KRM3) · [下载正式版](https://github.com/DWCD-Bingo/ESP32-PrintBridge/releases/tag/v2.4.2) · [支持的打印机](compatibility/README.md) · [申请适配或反馈实测](https://github.com/DWCD-Bingo/ESP32-PrintBridge/issues/new/choose) · [参与共建](CONTRIBUTING.md)
 
+## 本地开发版 · AirPrint 原生 1200 × 600 dpi 输出与 iPhone 清晰度排查总结
+
+### 为什么原版固件在 iPhone AirPrint 上打印 PDF 会变糊、字重偏粗？
+
+经抓包、模拟器离线逐像素比对与真机诊断确认，原因有三层叠加：
+
+1. **原版固件只声明了 300 dpi（首要根因）**：V2.4.1 / V2.4.2 的 Bonjour `URF` 与 IPP 分辨率仅声明 `RS300`（300 dpi），iPhone 发送 `2480 × 3507` 点阵后由 ESP32 2×2 放大为 600 × 600 输出，细字与曲线必然发虚、笔画偏粗（相比 1200 × 600 墨量多出约 25%）。
+2. **iOS 在 `RS600` 下会自动减半纵向采样**：实测同一台 iPhone 向 `RS600` 队列发送的 600 dpi URF 中相邻行两两完全重复，有效采样实际只有 **600 × 300 dpi**；只有声明 **`RS1200`**，iPhone 才会输出 **1200 × 600 dpi** 有效点阵（纵向真正跑满 HP 1020 Plus 的 600 dpi 物理上限，横向保留 1200 dpi 亚像素边缘精度）。
+3. **升级固件时 iOS 缓存锁死在旧 300 dpi + ESP-IDF mDNS TXT 逆序**：
+   - ESP-IDF `mdns_service_add` 会将传入的 `txt[]` 逆序写入链表，导致 `txtvers=1` 落在 TXT 末尾而非首位（不符合 Bonjour Printing 规范 §9.2.1）；
+   - 同时 ESP-IDF mDNS 默认 TXT TTL 为 4500 秒（75 分钟），且 iOS PrintKit 会按主机名/端口/路径（`hp1020-s3.local.:631/ipp/print`）长期缓存旧打印机能力。仅升级固件而不刷新服务名、端点或清理手机缓存时，iPhone 会继续沿用原版 V2.4.1 的 **300 dpi** 缓存，甚至无法选中仅改名但同端点的打印机。
+
+### 最终优化版状态（V2.4.11 · 纯原生 1200 × 600 dpi）
+
+- AirPrint 声明 `RS1200`（`txtvers=1` 首位）、`1200dpi` 与 `4.07 mm` 物理边距，采用单端口 `631` 的独立入口 `HP LaserJet 1020 Plus HD`（`hp1020-hd.local.:631/ipp/hd`，同时兼容既有 `/ipp/print` 队列），避免与旧版 `hp1020-s3.local.:631/ipp/print` 的 300 dpi 缓存冲突。
+- ESP32-S3 直接输出 HP 1020 Plus 原生 **1200 × 600 dpi**（`9536 × 6824`、`ZJI_VIDEO_BPP = 2`）无损 ZjStream 点阵（不做额外字重收边），兼容 600 / 300 dpi 旧队列输入；实机消融对比确认原生 1200 × 600 纸面清晰度与字重均可媲美 Mac AirPrint。详见[有线更新与验证](docs/AIRPRINT1200.md)。
+
 ## 最新版 V2.4.2
 
 | 文件 | 用途 |

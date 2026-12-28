@@ -22,7 +22,7 @@ void get_report(usb_report_t *out){
 const char *printer_name(void){
  usb_report_t current;get_report(&current);
  switch(driver_for(current.vendor,current.product)){
-  case DRIVER_HP1020:return "HP LaserJet 1020 Plus";
+  case DRIVER_HP1020:return "HP LaserJet 1020 Plus HD";
   case DRIVER_HP1018:return "HP LaserJet 1018";
   case DRIVER_HP1022:return "HP LaserJet 1022";
   default:return "PrintBridge USB Printer";
