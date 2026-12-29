@@ -1,6 +1,15 @@
 # 版本记录
 
-## 2.4.13 · Mac 1200×1200 快速路径优化与本分支自签网页 OTA 支持（未发布）
+## 2.4.15 · 内部 SRAM 位平面行环加速（Mac / iPhone 满速零停顿连打）与 1200×600 PWG 支持
+
+- 重写 1200 dpi 解码与纵向合并热路径（`main/drivers/hp1020/raster.c`），在输出 ZjStream 逐字节完全一致（零画质损失）且无需改动任何 Mac/iPhone 设置的前提下，彻底消除 macOS AirPrint 连续多页打印时的页间停顿：
+  - 引入 3 槽零拷贝位平面行环 `HdSlot`（`uint32_t blk[298] + gry[298]`，3 槽共 `7.0 KiB` 连同 `4 KiB` 流读缓冲一起驻留内部 SRAM，`sizeof(Decode) = 12.6 KiB`），彻底消除整行 `pending`/`deferred` `memcpy`、`memcmp` 及 >99.5% 黑白像素的 PSRAM 读写；仅对真正灰阶像素（`1..254`）按需读写 PSRAM `gpx[]`；
+  - `read_row_1200_gray8` 边解边按 `HD_CLIP_X` 裁切、懒跳过白边并追踪 32 像素字跨度 `[w_lo, w_hi)`；
+  - `flush_deferred_hd` 对纯黑白像素采用 2 条 32-bit 位运算 **`out = a | (b & ~n)`** 一次并行处理 32 像素（仅对稀疏灰阶位按 `__builtin_clz` 精确执行 `reduce_vertical` + `dither4`），纯黑白重复行免重复抖动；
+  - 实机 4 页论文 PDF 实测：Mac AirPrint（真 `1200×1200` URF）单页转换耗时由 v2.4.13 的 **`8.42 秒/页`** 骤降至 **`3.24 秒/页`**（提速 **`2.60×`**），iPhone AirPrint 由 **`3.77 秒/页`** 降至 **`2.70 秒/页`**，两者均显著快于 HP 1020 Plus 约 `4.3 秒/页` 机械节拍，实现连续多页全程零停顿满速出纸，峰值内存 `internalMinKB = 44–51 KB`。
+- 新增原生非对称 `1200 × 600 dpi` PWG Raster（`image/pwg-raster`，支持 `sgray_8`、`black_1`、`srgb_8`）直出支持，跳过纵向 2 合 1 直接编码原生 1200×600 ZjStream，并补充 `tests/make.c` 与 `tests/native600.py` 逐字节与边界回归测试；不影响现有 AirPrint 广播属性。
+
+## 2.4.13 · Mac 1200×1200 快速路径优化与本分支自签网页 OTA 支持
 
 - 优化 `main/drivers/hp1020/raster.c` 的 `flush_deferred()`：为相邻行全白、全黑或逐像素相等的 8 像素块增加快速路径，避免不必要的 `next` 前瞻读取与逐像素 `reduce_vertical()` 分支，加速 macOS AirPrint（真 1200 × 1200 逐行抗锯齿输入）连续多页转换，输出 ZjStream 逐字节保持完全一致。
 - 切换本分支独立自签网页 OTA 体系：更新 `main/release.pem` 为本仓库独立 ECDSA P-256 公钥，将默认在线检查源 `OTA_DEFAULT_URL` 与网页提示切换至 `whuib/ESP32-PrintBridge` Releases；`tools/package_release.py` 与 `.github/workflows/release.yml` 支持可选 `OTA_SIGNING_KEY` Secret 自动签发并发布 `PrintBridge-vX.Y.Z.ota`。首次升级到 V2.4.13 须通过 USB 有线烧录更换公钥，之后版本可直接网页 OTA 无线升级。

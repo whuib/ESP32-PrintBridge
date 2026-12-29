@@ -257,3 +257,72 @@ for combine in [True, False]:
     job += 1
     assert pathlib.Path(f'tests/job-{job}.zjs').read_bytes() == expected, (combine, job)
 print('Matched native 1200x600 lossless stems, counters, diagonals, hairlines and split runs')
+
+# Direct asymmetric 1200x600 PWG Raster input (zero vertical reduction):
+# matches ref1200 byte-for-byte, handles top/bottom boundary clipping, and rejects invalid dpi pairs.
+for kind in ('sgray_8', 'black_1', 'srgb_8'):
+    data = run('tests/make', '0', kind, '1200', '600')
+    if kind == 'sgray_8':
+        # Reject unsupported asymmetric pairs (1200x300, 600x1200) and mismatched height (14031 for 600 ydpi).
+        request(b'image/pwg-raster', data[:284] + struct.pack('>I', 300) + data[288:], 0x411)
+        request(b'image/pwg-raster', data[:280] + struct.pack('>II', 600, 1200) + data[288:], 0x411)
+        request(b'image/pwg-raster', data[:380] + struct.pack('>I', 14031) + data[384:], 0x411)
+    request(b'image/pwg-raster', data, 0)
+    for expected in ref1200:
+        job += 1
+        assert pathlib.Path(f'tests/job-{job}.zjs').read_bytes() == expected, ('1200x600', kind, job)
+print('Matched direct asymmetric 1200x600 PWG Raster (sgray_8, black_1, srgb_8)')
+
+# Exercise asymmetric 1200x600 PWG A4 rounding extremes, repeated runs crossing top/bottom clip,
+# and grayscale dithering across [HD_CLIP_X, HD_CLIP_X + HD_WIDTH).
+def check_pwg_1200x600(width, height):
+    header = bytearray(1796)
+    struct.pack_into('>II', header, 276, 1200, 600)
+    struct.pack_into('>II', header, 372, width, height)
+    struct.pack_into('>IIIII', header, 384, 8, 8, width, 0, 18)
+    payload = bytearray(b'RaS2') + header
+    top_clip = HD_CLIP_Y // 2
+    bot_clip = top_clip + HD_HEIGHT
+    rows = {}
+    y = 0
+    def add_pwg(count, pixels):
+        nonlocal y
+        assert len(pixels) == 384
+        payload.append(count - 1)
+        for off in range(0, 384, 128):
+            payload.append(129)
+            payload.extend(pixels[off:off + 128])
+        payload.append(128)
+        for i in range(count):
+            rows[y + i] = pixels
+        y += count
+    # Cross top_clip (96) with a repeated row, then varied grayscale patterns.
+    add_pwg(94, bytes(384))
+    add_pwg(5, bytes((x * 29 + 17) % 256 for x in range(384)))
+    add_pwg(1, bytes((x * 53 + 91) % 256 for x in range(384)))
+    add_pwg(7, bytes((x * 13 + 7) % 256 for x in range(384)))
+    while y < bot_clip - 2:
+        count = min(bot_clip - 2 - y, 256)
+        payload.extend([count - 1, 128])
+        y += count
+    # Cross bot_clip (6920) with a repeated row into the bottom margin.
+    add_pwg(5, bytes((x * 37 + 5) % 256 for x in range(384)))
+    while y < height:
+        count = min(height - y, 256)
+        payload.extend([count - 1, 128])
+        y += count
+    request(b'image/pwg-raster', payload, 0)
+    dots = bytearray(HD_BPL * HD_HEIGHT)
+    for sy, row in rows.items():
+        if top_clip <= sy < bot_clip:
+            oy = sy - top_clip
+            for ox in range(192):
+                if row[HD_CLIP_X + ox] < 16 * matrix[oy % 4][ox % 4] + 8:
+                    dots[HD_BPL * oy + ox // 8] |= 128 >> (ox % 8)
+    return run('tests/large', '1200', input=dots)
+
+for width, height in [(9916, 7012), (9921, 7015), (9928, 7018)]:
+    expected = check_pwg_1200x600(width, height)
+    job += 1
+    assert pathlib.Path(f'tests/job-{job}.zjs').read_bytes() == expected, (width, height)
+print('Matched asymmetric 1200x600 PWG A4 clipping, repeated boundaries and dithering')
