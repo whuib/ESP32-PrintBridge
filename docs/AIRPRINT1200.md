@@ -19,17 +19,27 @@
 >
 > **关于网页 OTA**：自 **V2.4.13** 起，本分支已切换为独立签名公钥（`main/release.pem`）与默认更新源（`whuib/ESP32-PrintBridge`）。**首次升级到 V2.4.13 须先通过 USB 有线覆盖 `0x10000` 更换公钥**；升级后若 Release 附带签名 `.ota` 包，后续版本可直接通过网页「在线检查更新」或手动上传 `.ota` 无线升级（注意：一旦通过网页 OTA 切入 `ota_0`/`ota_1` 分区运行，后续请继续使用网页 OTA 或整板烧录，勿再单独覆写 `0x10000` 的 `factory` 分区）。
 
-仅限已装标准 PrintBridge 2.4.x、**当前运行分区为 factory** 的 ESP32-S3 N16R8，且未启用 Flash 加密或硬件安全启动。先在管理网页诊断区确认分区为 `factory`，切勿清空整板或写入 `0x0`。
+仅限已装标准 PrintBridge 2.4.x 的 ESP32-S3 N16R8，且未启用 Flash 加密或硬件安全启动。先在管理网页「固件升级」区域查看当前运行分区，切勿清空整板或写入 `0x0`：
 
-可直接从本仓库 [GitHub Releases](https://github.com/whuib/ESP32-PrintBridge/releases) 下载 `PrintBridge-vX.Y.Z-app.bin`（或使用本地编译的 `build/hp1020lan.bin`），仅写入 `0x10000`：
+- **若当前分区为 `factory`**：从本仓库 [GitHub Releases](https://github.com/whuib/ESP32-PrintBridge/releases) 下载 `PrintBridge-vX.Y.Z-app.bin`（或使用本地编译的 `build/hp1020lan.bin`），仅写入 `0x10000`：
 
 ```sh
-python -m esptool --chip esp32s3 --port PORT --baud 115200 \
+python3 -m esptool --chip esp32s3 --port PORT --baud 115200 \
+  --before default_reset --after hard_reset \
   write_flash --flash_mode dio --flash_freq 80m --flash_size 16MB \
   0x10000 PrintBridge-vX.Y.Z-app.bin
 ```
 
-只写 `0x10000` 应用分区会完整保留 Wi-Fi 配置（NVS）、HP 1020 启动文件、分区表与 OTA 数据。
+- **若当前分区为 `ota_0` 或 `ota_1`**（例如原为 V2.4.1 经上游网页 OTA 升至 V2.4.2）：下载并解压 `PrintBridge-vX.Y.Z.zip`，同时写入 `0x10000` 和 `0x507000`（重置启动槽回到 `factory`）：
+
+```sh
+python3 -m esptool --chip esp32s3 --port PORT --baud 115200 \
+  --before default_reset --after hard_reset \
+  write_flash --flash_mode dio --flash_freq 80m --flash_size 16MB \
+  0x10000 images/app.bin 0x507000 images/ota_data_initial.bin
+```
+
+以上两种方式均会完整保留 Wi-Fi 配置（NVS `0x500000`）与 HP 1020 启动文件（`hpdata` `0x410000`）。
 
 ## 核验命令
 
