@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Optional version check (e.g. v2.4.12); leave empty for CI build only"
+        description: "Optional version check (e.g. v2.4.13); leave empty for CI build only"
         required: false
         default: ""
 
@@ -52,8 +52,10 @@ jobs:
       - name: Configure git safe.directory
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
-      - name: Build ESP32-S3 firmware and package wired-flash artifacts
+      - name: Build ESP32-S3 firmware and package release artifacts
         shell: bash
+        env:
+          OTA_SIGNING_KEY: ${{ secrets.OTA_SIGNING_KEY }}
         run: |
           set -euo pipefail
           source /opt/esp/idf/export.sh
@@ -65,18 +67,24 @@ jobs:
           elif [[ -n "${{ inputs.tag }}" ]]; then
             TAG_ARG="--tag ${{ inputs.tag }}"
           fi
-          python tools/package_release.py --out release-out ${TAG_ARG}
-          ls -lh release-out/
+          KEY_ARG=""
+          KEY_FILE=""
+          trap 'if [[ -n "$KEY_FILE" ]]; then rm -f "$KEY_FILE"; fi' EXIT
+          if [[ -n "${OTA_SIGNING_KEY:-}" ]]; then
+            KEY_FILE="$(mktemp /tmp/ota-key-XXXXXX.pem)"
+            chmod 600 "$KEY_FILE"
+            printf '%s\n' "$OTA_SIGNING_KEY" > "$KEY_FILE"
+            python -c "import cryptography" 2>/dev/null || python -m pip install --quiet --no-cache-dir cryptography
+            KEY_ARG="--key ${KEY_FILE}"
+          fi
+          python tools/package_release.py --out release-out ${TAG_ARG} ${KEY_ARG}
+          ls -lh release-out/assets/
 
       - name: Upload firmware artifacts
         uses: actions/upload-artifact@v4
         with:
           name: printbridge-firmware
-          path: |
-            release-out/PrintBridge-v*-factory.bin
-            release-out/PrintBridge-v*-app.bin
-            release-out/PrintBridge-v*.zip
-            release-out/SHA256SUMS.txt
+          path: release-out/assets/
           if-no-files-found: error
 
   release:
@@ -93,29 +101,43 @@ jobs:
           name: printbridge-firmware
           path: release-out
 
-      - name: Publish Release with wired-flash firmware
+      - name: Publish Release with firmware assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
+          HAS_OTA=0
+          if [[ -f "release-out/PrintBridge-${TAG}.ota" ]]; then
+            HAS_OTA=1
+          fi
+
+          if [[ "$HAS_OTA" == "1" ]]; then
+            OTA_ROW="| \`PrintBridge-${TAG}.ota\` | **已刷入本分支 V2.4.13+（含本仓库新公钥）的开发板**：网页手动上传或点「在线检查更新」无线升级 | 网页 OTA |"
+            OTA_NOTE="- **支持本分支自签网页 OTA（\`.ota\`）**：已刷入本分支 V2.4.13 及以上固件（内置本仓库公钥 \`main/release.pem\`）的开发板，可直接通过网页「在线检查更新」或手动上传 \`PrintBridge-${TAG}.ota\` 完成无线升级；**从上游原版或本分支 V2.4.12 升级到 V2.4.13 时，首次必须通过 USB 有线烧录以更换公钥**。"
+          else
+            OTA_ROW=""
+            OTA_NOTE="- **本次构建未附带 \`.ota\` 网页升级包**（仓库未配置 \`OTA_SIGNING_KEY\` Secret），请使用 USB 有线烧录。"
+          fi
+
           cat > release-notes.md <<EOF
           ## PrintBridge ${TAG} · HP LaserJet 1020 Plus 原生 1200 × 600 HD 提速增强版
 
           由 GitHub Actions（官方 \`espressif/idf:v5.5.3\` 容器）从本仓库源码自动编译并校验打包，**仅针对 ESP32-S3 N16R8 + HP LaserJet 1020 Plus（\`03F0:2B17\`）真机验证**。
 
-          ### 文件说明（免编译直接有线烧录）
+          ### 文件说明（免编译直接使用）
 
-          | 文件 | 适用场景 | 烧录地址 |
+          | 文件 | 适用场景 | 烧录地址 / 方式 |
           |---|---|---|
           | \`PrintBridge-${TAG}-factory.bin\` | **全新空白 ESP32-S3 N16R8**（单文件整板合并镜像，含 bootloader、分区表、OTA 数据与应用） | **\`0x0\`** |
           | \`PrintBridge-${TAG}-app.bin\` | **已装标准 PrintBridge 2.4.x（当前分区为 \`factory\`）的老开发板**（保留原 Wi-Fi 和 HP 1020 启动固件） | **\`0x10000\`** |
           | \`PrintBridge-${TAG}.zip\` | 完整离线安装包（含 \`images/\`、\`tools/install.py\`、\`tools/setup.html\`、\`SHA256SUMS\`、\`LICENSE\` 与文档） | 按 \`docs/INSTALL.md\` |
-          | \`SHA256SUMS.txt\` | 以上三个发布文件的 SHA-256 校验值 | — |
+          ${OTA_ROW}
+          | \`SHA256SUMS.txt\` | 以上所有发布文件的 SHA-256 校验值 | — |
 
           ### 重要说明
 
-          - **暂未适配自签网页 OTA（\`.ota\`）**：本分支保留上游公钥 \`main/release.pem\`，不含签名私钥，因此不提供 \`.ota\` 网页升级包，请统一通过 USB 有线烧录；**请勿在设备网页点击「在线检查更新」**（默认仍指向上游仓库，会刷回上游 300 dpi 固件）。
+          ${OTA_NOTE}
           - **不包含 HP 官方启动固件**：因 HP 插件许可限制，镜像内不含 \`hp_laserjet_1020.fw\`；烧录配网后请在开发板管理网页一键从官方源获取并校验写入。
           - 详细烧录、配网、macOS 添加打印机与 iPhone AirPrint 打印步骤请见仓库内 \`docs/INSTALL.md\`。
 
@@ -126,18 +148,16 @@ jobs:
           \`\`\`
           EOF
 
+          ASSETS=(release-out/PrintBridge-*.bin release-out/PrintBridge-*.zip release-out/SHA256SUMS.txt)
+          if [[ "$HAS_OTA" == "1" ]]; then
+            ASSETS+=(release-out/PrintBridge-*.ota)
+          fi
+
           if gh release view "${TAG}" >/dev/null 2>&1; then
-            gh release upload "${TAG}" \
-              release-out/PrintBridge-*.bin \
-              release-out/PrintBridge-*.zip \
-              release-out/SHA256SUMS.txt \
-              --clobber
+            gh release upload "${TAG}" "${ASSETS[@]}" --clobber
             gh release edit "${TAG}" --title "PrintBridge ${TAG} (HP 1020 Plus 1200x600 HD)" --notes-file release-notes.md
           else
-            gh release create "${TAG}" \
-              release-out/PrintBridge-*.bin \
-              release-out/PrintBridge-*.zip \
-              release-out/SHA256SUMS.txt \
+            gh release create "${TAG}" "${ASSETS[@]}" \
               --title "PrintBridge ${TAG} (HP 1020 Plus 1200x600 HD)" \
               --notes-file release-notes.md
           fi

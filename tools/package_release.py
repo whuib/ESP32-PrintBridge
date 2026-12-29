@@ -1,8 +1,8 @@
-"""Package unsigned wired-flash release artifacts from a clean ESP-IDF build.
+"""Package wired-flash (and optionally signed .ota) release artifacts.
 
-This fork does not bundle a private OTA signing key, so it distributes verified
-wired-flash images (merged factory.bin, app-only bin, and install ZIP with
-SHA256SUMS) without signed .ota packages.
+When --key is provided, signs hp1020lan.bin via sign.py against main/release.pem
+and includes PrintBridge-v<VER>.ota in both top-level release assets and the ZIP.
+Without --key, packages verified wired-flash artifacts only.
 """
 from pathlib import Path
 from shutil import copy2, copytree
@@ -28,10 +28,11 @@ def check(cond: bool, msg: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Package unsigned wired-flash PrintBridge release artifacts."
+        description="Package PrintBridge release artifacts (optional signed .ota)."
     )
     parser.add_argument("--out", type=Path, required=True, help="Empty output directory")
-    parser.add_argument("--tag", help="Optional git tag (e.g. v2.4.12) to verify against PROJECT_VER")
+    parser.add_argument("--tag", help="Optional git tag (e.g. v2.4.13) to verify against PROJECT_VER")
+    parser.add_argument("--key", type=Path, help="Optional ECDSA P-256 private key PEM outside the repo")
     args = parser.parse_args()
 
     ver = re.search(
@@ -41,17 +42,26 @@ def main() -> None:
         want = args.tag[1:] if args.tag.startswith("v") else args.tag
         check(want == ver, f"Tag {args.tag} does not match CMakeLists.txt PROJECT_VER {ver}")
 
+    if args.key:
+        key_path = args.key.resolve()
+        check(key_path.is_file(), f"Missing signing key: {key_path}")
+        check(ROOT not in key_path.parents, "Refusing to use a private key located inside the repository")
+    else:
+        key_path = None
+
     name = f"PrintBridge-v{ver}"
     out = args.out.resolve()
-    out.mkdir(parents=True, exist_ok=True)
+    assets_dir = out / "assets"
     dst = out / name
-    zip_path = out / f"{name}.zip"
-    factory_top = out / f"{name}-factory.bin"
-    app_top = out / f"{name}-app.bin"
-    sums_top = out / "SHA256SUMS.txt"
+    zip_path = assets_dir / f"{name}.zip"
+    factory_top = assets_dir / f"{name}-factory.bin"
+    app_top = assets_dir / f"{name}-app.bin"
+    ota_top = assets_dir / f"{name}.ota"
+    sums_top = assets_dir / "SHA256SUMS.txt"
 
-    for p in (dst, zip_path, factory_top, app_top, sums_top):
+    for p in (dst, assets_dir):
         check(not p.exists(), f"Refusing to overwrite existing output: {p}")
+    assets_dir.mkdir(parents=True, exist_ok=False)
 
     build = ROOT / "build"
     app_src = build / "hp1020lan.bin"
@@ -111,6 +121,15 @@ def main() -> None:
     copy2(factory_in_zip, factory_top)
     copy2(app_src, app_top)
 
+    ota_in_zip = None
+    if key_path:
+        ota_in_zip = dst / f"{name}.ota"
+        subprocess.run(
+            [sys.executable, str(ROOT / "sign.py"), str(key_path), str(app_src), str(ota_in_zip)],
+            check=True,
+        )
+        copy2(ota_in_zip, ota_top)
+
     for rel in (
         "LICENSE",
         "NOTICE.md",
@@ -148,10 +167,17 @@ def main() -> None:
         for f in files + [dst / "SHA256SUMS"]:
             check(z.read(f.relative_to(out).as_posix()) == f.read_bytes(), f"ZIP differs: {f.name}")
         check(z.read(f"{name}/images/app.bin") == app, "ZIP app.bin mismatch")
+        if ota_in_zip:
+            ota_bytes = ota_top.read_bytes()
+            check(ota_bytes == ota_in_zip.read_bytes(), "Top-level .ota differs from ZIP copy")
+            check(ota_bytes[:8] == b"PB23OTA1" and ota_bytes[128:] == app, "OTA payload mismatch")
+            check(z.read(f"{name}/{name}.ota") == ota_bytes, "ZIP .ota mismatch")
 
     top_assets = [factory_top, app_top, zip_path]
+    if ota_in_zip:
+        top_assets.append(ota_top)
     sums_top.write_text("".join(f"{sha256(x)}  {x.name}\n" for x in top_assets))
-    print(f"Packaged and verified {name} ({len(files)} files in ZIP):")
+    print(f"Packaged and verified {name} ({len(files)} files in ZIP, signed_ota={bool(ota_in_zip)}):")
     for x in top_assets + [sums_top]:
         print(f"  {x.name}  ({x.stat().st_size} bytes)")
 

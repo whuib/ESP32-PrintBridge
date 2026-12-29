@@ -1,4 +1,4 @@
-# PrintBridge 2.4.12 · AirPrint 原生 1200 × 600 dpi 与无损提速版
+# PrintBridge 2.4.13 · AirPrint 原生 1200 × 600 dpi 与无损提速版
 
 ## 成像与协议要点
 
@@ -17,16 +17,16 @@
 
 > 如果你手上是**空白 ESP32-S3 开发板**需要从零安装（免编译或自行编译）、配网及配置 macOS / iPhone 打印，请直接阅读 [从零安装与打印完整指南](INSTALL.md)，不要仅烧录 `0x10000`。
 >
-> **关于网页 OTA**：本分支目前**未适配自签网页 OTA（`.ota`）**，请统一通过 USB 有线覆盖 `0x10000` 升级，勿使用网页「在线检查更新」。
+> **关于网页 OTA**：自 **V2.4.13** 起，本分支已切换为独立签名公钥（`main/release.pem`）与默认更新源（`whuib/ESP32-PrintBridge`）。**首次升级到 V2.4.13 须先通过 USB 有线覆盖 `0x10000` 更换公钥**；升级后若 Release 附带签名 `.ota` 包，后续版本可直接通过网页「在线检查更新」或手动上传 `.ota` 无线升级（注意：一旦通过网页 OTA 切入 `ota_0`/`ota_1` 分区运行，后续请继续使用网页 OTA 或整板烧录，勿再单独覆写 `0x10000` 的 `factory` 分区）。
 
 仅限已装标准 PrintBridge 2.4.x、**当前运行分区为 factory** 的 ESP32-S3 N16R8，且未启用 Flash 加密或硬件安全启动。先在管理网页诊断区确认分区为 `factory`，切勿清空整板或写入 `0x0`。
 
-可直接从本仓库 [GitHub Releases](https://github.com/whuib/ESP32-PrintBridge/releases) 下载 `PrintBridge-v2.4.12-app.bin`（或使用本地编译的 `build/hp1020lan.bin`），仅写入 `0x10000`：
+可直接从本仓库 [GitHub Releases](https://github.com/whuib/ESP32-PrintBridge/releases) 下载 `PrintBridge-vX.Y.Z-app.bin`（或使用本地编译的 `build/hp1020lan.bin`），仅写入 `0x10000`：
 
 ```sh
 python -m esptool --chip esp32s3 --port PORT --baud 115200 \
   write_flash --flash_mode dio --flash_freq 80m --flash_size 16MB \
-  0x10000 PrintBridge-v2.4.12-app.bin
+  0x10000 PrintBridge-vX.Y.Z-app.bin
 ```
 
 只写 `0x10000` 应用分区会完整保留 Wi-Fi 配置（NVS）、HP 1020 启动文件、分区表与 OTA 数据。

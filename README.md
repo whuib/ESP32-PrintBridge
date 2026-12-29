@@ -4,11 +4,11 @@
 
 没有无线功能的 USB 老打印机，也可以从手机和电脑直接无线打印。本项目在 ESP32-S3 上完成局域网发现、栅格处理、JBIG 压缩和 USB 传输，无需常开电脑、无需拆机焊接或画 PCB。
 
-> **本仓库说明**：基于上游 [DWCD-Bingo/ESP32-PrintBridge](https://github.com/DWCD-Bingo/ESP32-PrintBridge)（V2.4.1 / V2.4.2）二次开发与深度性能优化，当前版本 **V2.4.12**。**本次全部改进与真机验证均仅针对 HP LaserJet 1020 Plus（`03F0:2B17`）**（同驱动路径的 HP 1020 / 1018 / 1022 尚未做真机出纸验证）。重点解决了原版在 iPhone AirPrint 上打印 PDF 模糊发粗的问题，实现 **HP 1020 Plus 硬件满血 1200 × 600 dpi 原生无损输出**，并通过 **6 项全链路无损加速**（双核流水线、内部 SRAM 热状态、JBIG 热循环重写、双缓冲 USB 与多页异步队列）将处理速度提升 **~41–44%**，同时补全了从空白 ESP32-S3 到 macOS / iPhone 打印的端到端保姆级文档。
+> **本仓库说明**：基于上游 [DWCD-Bingo/ESP32-PrintBridge](https://github.com/DWCD-Bingo/ESP32-PrintBridge)（V2.4.1 / V2.4.2）二次开发与深度性能优化，当前版本 **V2.4.13**。**本次全部改进与真机验证均仅针对 HP LaserJet 1020 Plus（`03F0:2B17`）**（同驱动路径的 HP 1020 / 1018 / 1022 尚未做真机出纸验证）。重点解决了原版在 iPhone AirPrint 上打印 PDF 模糊发粗的问题，实现 **HP 1020 Plus 硬件满血 1200 × 600 dpi 原生无损输出**，并通过 **全链路无损加速**（双核流水线、内部 SRAM 热状态、JBIG 热循环重写、Mac 1200×1200 快速缩采样、双缓冲 USB 与多页异步队列）将处理速度提升 **~41–44%**，同时支持本分支独立自签网页 OTA 与空白 ESP32-S3 端到端保姆级安装文档。
 
 > **许可提示**：未经授权，禁止商业使用当前 `main` 分支中受 [PolyForm Noncommercial 1.0.0](LICENSE) 约束的项目自有代码。上游发布的 [V2.4.2](https://github.com/DWCD-Bingo/ESP32-PrintBridge/releases/tag/v2.4.2) 及更早版本仍按原 GPL 条款授权；第三方组件保留各自许可，详见[来源与致谢](NOTICE.md)。请勿冒充官方销售或虚构作者授权。
 
-[下载预编译固件（Releases）](https://github.com/whuib/ESP32-PrintBridge/releases) · [本分支改进与性能对比](#本分支相对原版-v241-的核心改进与性能对比) · [从零安装与打印指南（V2.4.12）](docs/INSTALL.md) · [已有 2.4.x 有线升级](docs/AIRPRINT1200.md) · [支持的打印机](compatibility/README.md) · [构建与测试](docs/DEVELOPMENT.md)
+[下载预编译固件（Releases）](https://github.com/whuib/ESP32-PrintBridge/releases) · [本分支改进与性能对比](#本分支相对原版-v241-的核心改进与性能对比) · [从零安装与打印指南](docs/INSTALL.md) · [已有 2.4.x 有线升级](docs/AIRPRINT1200.md) · [支持的打印机](compatibility/README.md) · [构建与测试](docs/DEVELOPMENT.md)
 
 ---
 
@@ -68,9 +68,9 @@
 ## 快速开始（免编译直接刷机 / 源码编译）
 
 - **免编译直接下载预编译固件**：前往本仓库 **[GitHub Releases](https://github.com/whuib/ESP32-PrintBridge/releases)**（由 GitHub Actions 使用官方 `espressif/idf:v5.5.3` 自动编译产出并附带 `SHA256SUMS.txt`）：
-  - **全新空白 ESP32-S3 N16R8**：下载 `PrintBridge-v2.4.12-factory.bin` 烧录到 **`0x0`**（或下载完整安装包 `PrintBridge-v2.4.12.zip` 运行 `tools/install.py --mode new`），详见 **[从零安装与打印完整指南（docs/INSTALL.md）](docs/INSTALL.md)**；
-  - **已装标准 PrintBridge 2.4.x（`factory` 分区）**：下载 `PrintBridge-v2.4.12-app.bin` 仅刷写 **`0x10000`**，完整保留原 Wi-Fi 与 HP 1020 启动固件，详见 **[有线更新与验证（docs/AIRPRINT1200.md）](docs/AIRPRINT1200.md)**。
-- **关于网页 OTA（重要说明）**：**本分支目前未适配自签网页 OTA（`.ota`）**。固件内保留的 `main/release.pem` 公钥与默认在线检查地址仍指向上游仓库，本分支不包含对应私钥，因此 Release **仅提供 USB 有线烧录包**。请勿在管理网页点击「在线检查更新」，以免刷回上游 300 dpi 固件。
+  - **全新空白 ESP32-S3 N16R8**：下载最新版 `PrintBridge-vX.Y.Z-factory.bin` 烧录到 **`0x0`**（或下载完整安装包 `PrintBridge-vX.Y.Z.zip` 运行 `tools/install.py --mode new`），详见 **[从零安装与打印完整指南（docs/INSTALL.md）](docs/INSTALL.md)**；
+  - **已装标准 PrintBridge 2.4.x（`factory` 分区）**：下载最新版 `PrintBridge-vX.Y.Z-app.bin` 仅刷写 **`0x10000`**，完整保留原 Wi-Fi 与 HP 1020 启动固件，详见 **[有线更新与验证（docs/AIRPRINT1200.md）](docs/AIRPRINT1200.md)**；
+  - **网页无线 OTA（自 V2.4.13 起支持）**：V2.4.13 已切换为本分支独立公钥（`main/release.pem`）与默认更新源（`whuib/ESP32-PrintBridge`）。**首次升级到 V2.4.13 必须先 USB 有线烧录一次以更换公钥**；之后只要仓库配置了 `OTA_SIGNING_KEY` 发布带签名的 `.ota` 包，即可在板子网页直接点「在线检查更新」或手动上传 `.ota` 完成无线升级（注意：`v2.4.12` 及更早版本未适配自签 OTA，请勿在旧版网页点击在线检查更新）。
 
 默认热点为 `HP1020-Setup`，热点密码和网页访问码均为 `12345678`。所有设备共用默认凭据，仅限可信局域网使用，请勿向公网开放设备。HP 插件和打印机启动文件不随固件分发。
 

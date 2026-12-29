@@ -22,7 +22,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-#define OTA_DEFAULT_URL "https://api.github.com/repos/DWCD-Bingo/ESP32-PrintBridge/releases?per_page=5"
+#define OTA_DEFAULT_URL "https://api.github.com/repos/whuib/ESP32-PrintBridge/releases?per_page=5"
 #define OTA_URL_MAX 256
 #define OTA_LOC_MAX 1024
 #define OTA_JSON_MAX (128 * 1024)

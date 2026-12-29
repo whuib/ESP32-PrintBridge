@@ -1,6 +1,11 @@
 # 版本记录
 
-## 2.4.12 · 无损打印速度优化与从零安装指南（未发布）
+## 2.4.13 · Mac 1200×1200 快速路径优化与本分支自签网页 OTA 支持（未发布）
+
+- 优化 `main/drivers/hp1020/raster.c` 的 `flush_deferred()`：为相邻行全白、全黑或逐像素相等的 8 像素块增加快速路径，避免不必要的 `next` 前瞻读取与逐像素 `reduce_vertical()` 分支，加速 macOS AirPrint（真 1200 × 1200 逐行抗锯齿输入）连续多页转换，输出 ZjStream 逐字节保持完全一致。
+- 切换本分支独立自签网页 OTA 体系：更新 `main/release.pem` 为本仓库独立 ECDSA P-256 公钥，将默认在线检查源 `OTA_DEFAULT_URL` 与网页提示切换至 `whuib/ESP32-PrintBridge` Releases；`tools/package_release.py` 与 `.github/workflows/release.yml` 支持可选 `OTA_SIGNING_KEY` Secret 自动签发并发布 `PrintBridge-vX.Y.Z.ota`。首次升级到 V2.4.13 须通过 USB 有线烧录更换公钥，之后版本可直接网页 OTA 无线升级。
+
+## 2.4.12 · 无损打印速度优化与从零安装指南
 
 - 在 ZjStream 输出与原版及 `foo2zjs` 逐字节完全一致（零画质损失）的前提下，完成 6 项全链路提速，实机 1200 × 600 dpi 单页平均转换耗时由约 6.4–6.7 秒降至约 3.7 秒：
   - 核心 JBIG 编码状态 `Page`（~8.4 KiB）迁入内部 SRAM，非瓶颈的解码缓冲保留在 PSRAM 以兼顾内存安全余量；

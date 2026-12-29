@@ -1,4 +1,4 @@
-# 从零开始：用空白 ESP32-S3 给 HP LaserJet 1020 加上无线打印（V2.4.12）
+# 从零开始：用空白 ESP32-S3 给 HP LaserJet 1020 加上无线打印（V2.4.13）
 
 本文档介绍如何从一块**全新的空白 ESP32-S3 开发板**出发，编译并烧录本仓库固件，完成配网与 HP LaserJet 1020 / 1020 Plus 驱动准备，并在 **macOS** 和 **iPhone** 上通过 AirPrint 输出原生 **1200 × 600 dpi** 高清文档。
 
@@ -29,14 +29,14 @@
 
 你可以**直接下载 GitHub Releases 预编译固件（推荐，免装 ESP-IDF）**，也可以从本仓库源码自行编译。
 
-> **关于网页 OTA 升级**：本分支目前**未适配自签网页 OTA（`.ota`）**，请统一使用下方 USB 有线方式烧录；烧录后也请勿在管理网页点击「在线检查更新」（默认仍指向上游仓库，会覆盖回上游 300 dpi 固件）。
+> **关于网页 OTA 升级**：自 **V2.4.13** 起，本分支已切换为独立签名公钥与本仓库更新源（`whuib/ESP32-PrintBridge`）。空白板或从旧版（含上游 V2.4.x / 本分支 V2.4.12）**首次安装 V2.4.13 必须先用 USB 有线烧录**；之后只要 Release 附带签名 `.ota` 包，就可以直接在设备网页点击「在线检查更新」或手动上传 `.ota` 无线升级。
 
 ### 方式一：免编译，直接下载 GitHub Releases 固件烧录（推荐小白）
 
-1. 打开本仓库的 [GitHub Releases](https://github.com/whuib/ESP32-PrintBridge/releases)，下载最新版本的 **`PrintBridge-v2.4.12-factory.bin`**（或完整包 **`PrintBridge-v2.4.12.zip`**），可对照 `SHA256SUMS.txt` 核对文件校验值。
+1. 打开本仓库的 [GitHub Releases](https://github.com/whuib/ESP32-PrintBridge/releases)，下载最新版本的 **`PrintBridge-vX.Y.Z-factory.bin`**（或完整包 **`PrintBridge-vX.Y.Z.zip`**），可对照 `SHA256SUMS.txt` 核对文件校验值。
 2. **断开打印机**，用可传数据的 USB 线把开发板的 **`UART / COM` 口**（勿插原生 USB OTG 口）接到电脑。
 3. 选择以下任一种烧录方式：
-   - **浏览器免命令行烧录（最简单）**：用电脑 Chrome / Edge 打开 Espressif 官方网页烧录工具 [ESP Tool Web](https://espressif.github.io/esptool-js/)，点击 Connect 连接开发板串口，先点 `Erase Flash` 清空空白板，然后添加文件 **`PrintBridge-v2.4.12-factory.bin`**、烧录地址填 **`0x0`**，点击 `Program` 等待完成。
+   - **浏览器免命令行烧录（最简单）**：用电脑 Chrome / Edge 打开 Espressif 官方网页烧录工具 [ESP Tool Web](https://espressif.github.io/esptool-js/)，点击 Connect 连接开发板串口，先点 `Erase Flash` 清空空白板，然后添加文件 **`PrintBridge-vX.Y.Z-factory.bin`**、烧录地址填 **`0x0`**，点击 `Program` 等待完成。
    - **命令行 `esptool` 一条命令烧录**（`PORT` 替换为实际串口号，macOS 用 `ls /dev/cu.*` 查看，Windows 在设备管理器查看 `COMx`）：
      ```bash
      python3 -m pip install esptool==4.14.0
@@ -44,9 +44,9 @@
      python3 -m esptool --chip esp32s3 --port PORT --baud 460800 \
        --before default_reset --after hard_reset \
        write_flash --flash_mode dio --flash_freq 80m --flash_size 16MB \
-       0x0 PrintBridge-v2.4.12-factory.bin
+       0x0 PrintBridge-vX.Y.Z-factory.bin
      ```
-   - **或解压 `PrintBridge-v2.4.12.zip` 使用交互安装脚本**：
+   - **或解压 `PrintBridge-vX.Y.Z.zip` 使用交互安装脚本**：
      ```bash
      python3 tools/install.py --mode new --port PORT
      ```

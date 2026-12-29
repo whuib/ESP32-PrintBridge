@@ -446,15 +446,29 @@ static void flush_deferred(Page *p,Decode *d,const U *next){
  U any=0;
  for(int i=0;i<bytes;i++){
   int base=8*i;
-  U byte=(U)(
-   ((reduce_vertical(a[base],  b?b[base]:255,  next?next[base]:255)<t0)<<7)|
-   ((reduce_vertical(a[base+1],b?b[base+1]:255,next?next[base+1]:255)<t1)<<6)|
-   ((reduce_vertical(a[base+2],b?b[base+2]:255,next?next[base+2]:255)<t2)<<5)|
-   ((reduce_vertical(a[base+3],b?b[base+3]:255,next?next[base+3]:255)<t3)<<4)|
-   ((reduce_vertical(a[base+4],b?b[base+4]:255,next?next[base+4]:255)<t0)<<3)|
-   ((reduce_vertical(a[base+5],b?b[base+5]:255,next?next[base+5]:255)<t1)<<2)|
-   ((reduce_vertical(a[base+6],b?b[base+6]:255,next?next[base+6]:255)<t2)<<1)|
-   (reduce_vertical(a[base+7],b?b[base+7]:255,next?next[base+7]:255)<t3));
+  uint32_t a0,a1,b0=0xffffffffu,b1=0xffffffffu;
+  memcpy(&a0,a+base,4);memcpy(&a1,a+base+4,4);
+  if(b){memcpy(&b0,b+base,4);memcpy(&b1,b+base+4,4);}
+  // Fast-path octets where paired rows are pure white, pure black, or identical
+  // (reduce_vertical returns top whenever top==bot, independent of lookahead next).
+  if((a0&a1&b0&b1)==0xffffffffu){out[i]=0;continue;}
+  if((a0|a1|b0|b1)==0u){out[i]=0xff;any=0xff;continue;}
+  U byte;
+  if(a0==b0&&a1==b1){
+   const U *v=a+base;
+   byte=(U)(((v[0]<t0)<<7)|((v[1]<t1)<<6)|((v[2]<t2)<<5)|((v[3]<t3)<<4)|
+            ((v[4]<t0)<<3)|((v[5]<t1)<<2)|((v[6]<t2)<<1)|(v[7]<t3));
+  }else{
+   byte=(U)(
+    ((reduce_vertical(a[base],  b?b[base]:255,  next?next[base]:255)<t0)<<7)|
+    ((reduce_vertical(a[base+1],b?b[base+1]:255,next?next[base+1]:255)<t1)<<6)|
+    ((reduce_vertical(a[base+2],b?b[base+2]:255,next?next[base+2]:255)<t2)<<5)|
+    ((reduce_vertical(a[base+3],b?b[base+3]:255,next?next[base+3]:255)<t3)<<4)|
+    ((reduce_vertical(a[base+4],b?b[base+4]:255,next?next[base+4]:255)<t0)<<3)|
+    ((reduce_vertical(a[base+5],b?b[base+5]:255,next?next[base+5]:255)<t1)<<2)|
+    ((reduce_vertical(a[base+6],b?b[base+6]:255,next?next[base+6]:255)<t2)<<1)|
+    (reduce_vertical(a[base+7],b?b[base+7]:255,next?next[base+7]:255)<t3));
+  }
   out[i]=byte;any|=byte;
  }
  if(p->stride>bytes)memset(out+bytes,0,p->stride-bytes);
