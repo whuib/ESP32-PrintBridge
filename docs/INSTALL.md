@@ -25,9 +25,39 @@
 
 ---
 
-## 二、编译并烧录固件到空白 ESP32-S3
+## 二、获取并烧录固件到空白 ESP32-S3
 
-### 1. 构建固件
+你可以**直接下载 GitHub Releases 预编译固件（推荐，免装 ESP-IDF）**，也可以从本仓库源码自行编译。
+
+> **关于网页 OTA 升级**：本分支目前**未适配自签网页 OTA（`.ota`）**，请统一使用下方 USB 有线方式烧录；烧录后也请勿在管理网页点击「在线检查更新」（默认仍指向上游仓库，会覆盖回上游 300 dpi 固件）。
+
+### 方式一：免编译，直接下载 GitHub Releases 固件烧录（推荐小白）
+
+1. 打开本仓库的 [GitHub Releases](https://github.com/whuib/ESP32-PrintBridge/releases)，下载最新版本的 **`PrintBridge-v2.4.12-factory.bin`**（或完整包 **`PrintBridge-v2.4.12.zip`**），可对照 `SHA256SUMS.txt` 核对文件校验值。
+2. **断开打印机**，用可传数据的 USB 线把开发板的 **`UART / COM` 口**（勿插原生 USB OTG 口）接到电脑。
+3. 选择以下任一种烧录方式：
+   - **浏览器免命令行烧录（最简单）**：用电脑 Chrome / Edge 打开 Espressif 官方网页烧录工具 [ESP Tool Web](https://espressif.github.io/esptool-js/)，点击 Connect 连接开发板串口，先点 `Erase Flash` 清空空白板，然后添加文件 **`PrintBridge-v2.4.12-factory.bin`**、烧录地址填 **`0x0`**，点击 `Program` 等待完成。
+   - **命令行 `esptool` 一条命令烧录**（`PORT` 替换为实际串口号，macOS 用 `ls /dev/cu.*` 查看，Windows 在设备管理器查看 `COMx`）：
+     ```bash
+     python3 -m pip install esptool==4.14.0
+     python3 -m esptool --chip esp32s3 --port PORT --baud 460800 erase_flash
+     python3 -m esptool --chip esp32s3 --port PORT --baud 460800 \
+       --before default_reset --after hard_reset \
+       write_flash --flash_mode dio --flash_freq 80m --flash_size 16MB \
+       0x0 PrintBridge-v2.4.12-factory.bin
+     ```
+   - **或解压 `PrintBridge-v2.4.12.zip` 使用交互安装脚本**：
+     ```bash
+     python3 tools/install.py --mode new --port PORT
+     ```
+
+烧录完成后关闭占用串口的网页或终端，短按一次开发板 `RST / EN` 键等待启动（约 10 秒后热点与服务就绪），然后直接跳到 **[第三步：配网并连接家庭 Wi-Fi](#三配网并连接家庭-wi-fi)**。
+
+---
+
+### 方式二：从本仓库源码自行编译并烧录
+
+#### 1. 构建固件
 
 激活 ESP-IDF 5.5.3 环境后，在仓库根目录执行：
 
@@ -46,7 +76,7 @@ idf.py -DIDF_TARGET=esp32s3 build
 - `build/ota_data_initial.bin`（`0x507000`）
 - `build/hp1020lan.bin`（`0x10000`）
 
-### 2. 连接开发板并确认串口号
+#### 2. 连接开发板并确认串口号
 
 **先不要接打印机**，用数据线把开发板的 **`UART / COM` 口**（不要插错成原生 USB OTG 口）连接到电脑，查看串口名：
 
@@ -54,18 +84,18 @@ idf.py -DIDF_TARGET=esp32s3 build
 - **Linux**：`ls /dev/ttyUSB* /dev/ttyACM*`
 - **Windows**：在「设备管理器 → 端口 (COM 和 LPT)」查看 `COMx`
 
-### 3. 擦除并完整烧录（仅空白板 / 全新安装）
+#### 3. 擦除并完整烧录（仅空白板 / 全新安装）
 
 以下命令中的 `PORT` 请替换为上一步查到的实际串口号：
 
-**方式 A：使用 `idf.py`（推荐，自动按 `build/flash_args` 写入全部分区）**
+**使用 `idf.py`（自动按 `build/flash_args` 写入全部分区）**
 
 ```bash
 idf.py -p PORT -b 460800 erase-flash
 idf.py -p PORT -b 460800 flash
 ```
 
-**方式 B：直接使用 `esptool` 显式烧录 4 个分区**
+**或直接使用 `esptool` 显式烧录 4 个分区**
 
 ```bash
 python -m esptool --chip esp32s3 --port PORT --baud 460800 erase_flash
@@ -82,7 +112,7 @@ python -m esptool --chip esp32s3 --port PORT --baud 460800 \
 > **烧录小贴士**：
 > - 如果传输不稳定或校验失败，把 `--baud 460800` 降为 `--baud 115200` 重试。
 > - 如果提示无法进入下载模式，**按住 `BOOT` 键 → 短按一次 `RST / EN` → 松开 `BOOT` 键**，再执行烧录命令。
-> - 切勿把 `hp1020lan.bin` 直接写到 `0x0`。
+> - 切勿把 `hp1020lan.bin`（或 `-app.bin`）直接写到 `0x0`，写入 `0x0` 必须使用 `-factory.bin`。
 > - 烧录完成后关闭占用串口的终端，等待开发板自动复位启动（约 10 秒后热点与服务就绪）。
 
 ---

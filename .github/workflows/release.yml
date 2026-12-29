@@ -1,0 +1,143 @@
+name: Build and Release Firmware
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Optional version check (e.g. v2.4.12); leave empty for CI build only"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  host-tests:
+    name: Host Unit & Golden Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Package web UI and run C/Node/Python regressions
+        run: |
+          set -euo pipefail
+          python3 package.py
+          cc -Wall -Wextra -Werror tests/identity.c -o tests/identity
+          ./tests/identity
+          for unit in known portal; do
+            cc -Wall -Wextra -Werror "tests/$unit.c" -o "tests/$unit"
+            "./tests/$unit"
+          done
+          node tests/web.cjs
+          node tests/panel.cjs
+          python3 tests/regressions.py
+          cc -O2 -Wall main/ipp.c main/drivers/hp1020/{raster,jbig_ar}.c -o tests/server
+          cc -O2 tests/golden.c main/drivers/hp1020/jbig_ar.c -o tests/golden
+          tail -c 89600 tests/pattern.pbm | ./tests/golden > tests/out
+          cmp tests/out tests/pattern.foo2zjs.zjs
+          bash tests/large.sh
+
+  build-firmware:
+    name: Build ESP32-S3 Firmware (ESP-IDF v5.5.3)
+    needs: host-tests
+    runs-on: ubuntu-latest
+    container:
+      image: espressif/idf:v5.5.3
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure git safe.directory
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Build ESP32-S3 firmware and package wired-flash artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          source /opt/esp/idf/export.sh
+          python package.py
+          idf.py -DIDF_TARGET=esp32s3 build
+          TAG_ARG=""
+          if [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
+            TAG_ARG="--tag ${GITHUB_REF_NAME}"
+          elif [[ -n "${{ inputs.tag }}" ]]; then
+            TAG_ARG="--tag ${{ inputs.tag }}"
+          fi
+          python tools/package_release.py --out release-out ${TAG_ARG}
+          ls -lh release-out/
+
+      - name: Upload firmware artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: printbridge-firmware
+          path: |
+            release-out/PrintBridge-v*-factory.bin
+            release-out/PrintBridge-v*-app.bin
+            release-out/PrintBridge-v*.zip
+            release-out/SHA256SUMS.txt
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: [host-tests, build-firmware]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download built firmware artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: printbridge-firmware
+          path: release-out
+
+      - name: Publish Release with wired-flash firmware
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          cat > release-notes.md <<EOF
+          ## PrintBridge ${TAG} · HP LaserJet 1020 Plus 原生 1200 × 600 HD 提速增强版
+
+          由 GitHub Actions（官方 \`espressif/idf:v5.5.3\` 容器）从本仓库源码自动编译并校验打包，**仅针对 ESP32-S3 N16R8 + HP LaserJet 1020 Plus（\`03F0:2B17\`）真机验证**。
+
+          ### 文件说明（免编译直接有线烧录）
+
+          | 文件 | 适用场景 | 烧录地址 |
+          |---|---|---|
+          | \`PrintBridge-${TAG}-factory.bin\` | **全新空白 ESP32-S3 N16R8**（单文件整板合并镜像，含 bootloader、分区表、OTA 数据与应用） | **\`0x0\`** |
+          | \`PrintBridge-${TAG}-app.bin\` | **已装标准 PrintBridge 2.4.x（当前分区为 \`factory\`）的老开发板**（保留原 Wi-Fi 和 HP 1020 启动固件） | **\`0x10000\`** |
+          | \`PrintBridge-${TAG}.zip\` | 完整离线安装包（含 \`images/\`、\`tools/install.py\`、\`tools/setup.html\`、\`SHA256SUMS\`、\`LICENSE\` 与文档） | 按 \`docs/INSTALL.md\` |
+          | \`SHA256SUMS.txt\` | 以上三个发布文件的 SHA-256 校验值 | — |
+
+          ### 重要说明
+
+          - **暂未适配自签网页 OTA（\`.ota\`）**：本分支保留上游公钥 \`main/release.pem\`，不含签名私钥，因此不提供 \`.ota\` 网页升级包，请统一通过 USB 有线烧录；**请勿在设备网页点击「在线检查更新」**（默认仍指向上游仓库，会刷回上游 300 dpi 固件）。
+          - **不包含 HP 官方启动固件**：因 HP 插件许可限制，镜像内不含 \`hp_laserjet_1020.fw\`；烧录配网后请在开发板管理网页一键从官方源获取并校验写入。
+          - 详细烧录、配网、macOS 添加打印机与 iPhone AirPrint 打印步骤请见仓库内 \`docs/INSTALL.md\`。
+
+          ### SHA-256 校验值
+
+          \`\`\`text
+          $(cat release-out/SHA256SUMS.txt)
+          \`\`\`
+          EOF
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" \
+              release-out/PrintBridge-*.bin \
+              release-out/PrintBridge-*.zip \
+              release-out/SHA256SUMS.txt \
+              --clobber
+            gh release edit "${TAG}" --title "PrintBridge ${TAG} (HP 1020 Plus 1200x600 HD)" --notes-file release-notes.md
+          else
+            gh release create "${TAG}" \
+              release-out/PrintBridge-*.bin \
+              release-out/PrintBridge-*.zip \
+              release-out/SHA256SUMS.txt \
+              --title "PrintBridge ${TAG} (HP 1020 Plus 1200x600 HD)" \
+              --notes-file release-notes.md
+          fi

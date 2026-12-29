@@ -8,7 +8,7 @@
 
 > **许可提示**：未经授权，禁止商业使用当前 `main` 分支中受 [PolyForm Noncommercial 1.0.0](LICENSE) 约束的项目自有代码。上游发布的 [V2.4.2](https://github.com/DWCD-Bingo/ESP32-PrintBridge/releases/tag/v2.4.2) 及更早版本仍按原 GPL 条款授权；第三方组件保留各自许可，详见[来源与致谢](NOTICE.md)。请勿冒充官方销售或虚构作者授权。
 
-[本分支改进与性能对比](#本分支相对原版-v241-的核心改进与性能对比) · [从零安装与打印指南（V2.4.12）](docs/INSTALL.md) · [已有 2.4.x 有线升级](docs/AIRPRINT1200.md) · [支持的打印机](compatibility/README.md) · [构建与测试](docs/DEVELOPMENT.md)
+[下载预编译固件（Releases）](https://github.com/whuib/ESP32-PrintBridge/releases) · [本分支改进与性能对比](#本分支相对原版-v241-的核心改进与性能对比) · [从零安装与打印指南（V2.4.12）](docs/INSTALL.md) · [已有 2.4.x 有线升级](docs/AIRPRINT1200.md) · [支持的打印机](compatibility/README.md) · [构建与测试](docs/DEVELOPMENT.md)
 
 ---
 
@@ -65,10 +65,12 @@
 
 ---
 
-## 快速开始
+## 快速开始（免编译直接刷机 / 源码编译）
 
-- **全新空白 ESP32-S3 N16R8**：请直接按 **[从零安装与打印完整指南（docs/INSTALL.md）](docs/INSTALL.md)** 编译、整板烧录、配网并在 macOS / iPhone 上添加 `HP LaserJet 1020 Plus HD`。
-- **已装标准 PrintBridge 2.4.x（`factory` 分区）**：按 **[有线更新与验证（docs/AIRPRINT1200.md）](docs/AIRPRINT1200.md)** 仅刷写 `0x10000`，完整保留原 Wi-Fi 与 HP 1020 启动固件。
+- **免编译直接下载预编译固件**：前往本仓库 **[GitHub Releases](https://github.com/whuib/ESP32-PrintBridge/releases)**（由 GitHub Actions 使用官方 `espressif/idf:v5.5.3` 自动编译产出并附带 `SHA256SUMS.txt`）：
+  - **全新空白 ESP32-S3 N16R8**：下载 `PrintBridge-v2.4.12-factory.bin` 烧录到 **`0x0`**（或下载完整安装包 `PrintBridge-v2.4.12.zip` 运行 `tools/install.py --mode new`），详见 **[从零安装与打印完整指南（docs/INSTALL.md）](docs/INSTALL.md)**；
+  - **已装标准 PrintBridge 2.4.x（`factory` 分区）**：下载 `PrintBridge-v2.4.12-app.bin` 仅刷写 **`0x10000`**，完整保留原 Wi-Fi 与 HP 1020 启动固件，详见 **[有线更新与验证（docs/AIRPRINT1200.md）](docs/AIRPRINT1200.md)**。
+- **关于网页 OTA（重要说明）**：**本分支目前未适配自签网页 OTA（`.ota`）**。固件内保留的 `main/release.pem` 公钥与默认在线检查地址仍指向上游仓库，本分支不包含对应私钥，因此 Release **仅提供 USB 有线烧录包**。请勿在管理网页点击「在线检查更新」，以免刷回上游 300 dpi 固件。
 
 默认热点为 `HP1020-Setup`，热点密码和网页访问码均为 `12345678`。所有设备共用默认凭据，仅限可信局域网使用，请勿向公网开放设备。HP 插件和打印机启动文件不随固件分发。
 

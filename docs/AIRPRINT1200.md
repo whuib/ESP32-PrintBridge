@@ -15,14 +15,18 @@
 
 ## 有线更新适用范围
 
-> 如果你手上是**空白 ESP32-S3 开发板**需要从零编译、擦除烧录、配网及配置 macOS / iPhone 打印，请直接阅读 [从零安装与打印完整指南](INSTALL.md)，不要仅烧录 `0x10000`。
+> 如果你手上是**空白 ESP32-S3 开发板**需要从零安装（免编译或自行编译）、配网及配置 macOS / iPhone 打印，请直接阅读 [从零安装与打印完整指南](INSTALL.md)，不要仅烧录 `0x10000`。
+>
+> **关于网页 OTA**：本分支目前**未适配自签网页 OTA（`.ota`）**，请统一通过 USB 有线覆盖 `0x10000` 升级，勿使用网页「在线检查更新」。
 
 仅限已装标准 PrintBridge 2.4.x、**当前运行分区为 factory** 的 ESP32-S3 N16R8，且未启用 Flash 加密或硬件安全启动。先在管理网页诊断区确认分区为 `factory`，切勿清空整板或写入 `0x0`。
+
+可直接从本仓库 [GitHub Releases](https://github.com/whuib/ESP32-PrintBridge/releases) 下载 `PrintBridge-v2.4.12-app.bin`（或使用本地编译的 `build/hp1020lan.bin`），仅写入 `0x10000`：
 
 ```sh
 python -m esptool --chip esp32s3 --port PORT --baud 115200 \
   write_flash --flash_mode dio --flash_freq 80m --flash_size 16MB \
-  0x10000 build/hp1020lan.bin
+  0x10000 PrintBridge-v2.4.12-app.bin
 ```
 
 只写 `0x10000` 应用分区会完整保留 Wi-Fi 配置（NVS）、HP 1020 启动文件、分区表与 OTA 数据。
