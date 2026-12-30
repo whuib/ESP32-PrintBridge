@@ -38,7 +38,7 @@ static bool done_x[2],inflight[2],removed,claimed;
 static QueueHandle_t queue;
 static SemaphoreHandle_t q_lock;
 #include "esp_random.h"
-typedef struct { uint8_t *p; size_t n; unsigned ticket; } page_t;
+typedef struct { uint8_t *p; size_t n; unsigned ticket; bool raw; } page_t;
 #define RECENT_WEB 8
 static atomic_int web_done[RECENT_WEB];
 static unsigned next_web;
@@ -64,20 +64,22 @@ bool printer_wait_idle(void){
  }
  return false;
 }
-static bool enqueue(uint8_t *p,size_t n,unsigned ticket,bool allow_pipe){
+static bool enqueue(uint8_t *p,size_t n,unsigned ticket,bool allow_pipe,bool raw){
  if(!queue||!q_lock)return false;
  xSemaphoreTake(q_lock,portMAX_DELAY);
  int prev=state;
  bool ok_state=(prev==READY||prev==SENT||(allow_pipe&&prev==PRINT));
  if(!ok_state||removed){xSemaphoreGive(q_lock);return false;}
- page_t pg={p,n,ticket};
+ page_t pg={p,n,ticket,raw};
  if(xQueueSend(queue,&pg,0)!=pdTRUE){xSemaphoreGive(q_lock);return false;}
  pending_pages++;
  state=PRINT;
  xSemaphoreGive(q_lock);
  return true;
 }
-bool submit(uint8_t *p,size_t n){return enqueue(p,n,0,true);}
+bool submit(uint8_t *p,size_t n){return enqueue(p,n,0,true,false);}
+bool submit_raw(uint8_t *p,size_t n){return enqueue(p,n,0,true,true);}
+void printer_raw_done(void){submitted++;}
 unsigned submit_web_page(uint8_t *p,size_t n){
  unsigned ticket;
  bool repeat;
@@ -86,7 +88,7 @@ unsigned submit_web_page(uint8_t *p,size_t n){
   repeat=ticket==0;
   for(int i=0;i<RECENT_WEB;i++)if(abs(web_done[i])==(int)ticket)repeat=true;
  }while(repeat);
- return enqueue(p,n,ticket,false)?ticket:0;
+ return enqueue(p,n,ticket,false,false)?ticket:0;
 }
 static void host(void *arg){
  for(;;){uint32_t ev=0;usb_host_lib_handle_events(portMAX_DELAY,&ev);}
@@ -266,7 +268,7 @@ static void printer(void *arg){
    bool ok=!removed&&state==PRINT&&sendbytes(pg.p,pg.n);
    int64_t dt=esp_timer_get_time()-t0;
    free(pg.p);
-   if(ok){submitted++;job_usb_us+=dt;}
+   if(ok){if(!pg.raw)submitted++;job_usb_us+=dt;}
    xSemaphoreTake(q_lock,portMAX_DELAY);
    int left=--pending_pages;
    if(!ok){

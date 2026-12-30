@@ -19,20 +19,24 @@
 #include "freertos/semphr.h"
 static SemaphoreHandle_t accept_lock;
 extern int status(void),jobs(void);
-extern bool submit(uint8_t*,size_t),printer_wait_idle(void);
-extern void printer_job_usb_reset(void);
+extern bool submit(uint8_t*,size_t),submit_raw(uint8_t*,size_t),printer_wait_idle(void);
+extern void printer_job_usb_reset(void),printer_raw_done(void);
 extern int64_t printer_job_usb_us(void);
 static int now(void){return esp_timer_get_time()/1000000;}
 #define PORT 631
+#define RAW_PORT 9100
 #else
 #include <arpa/inet.h>
 #include <sys/socket.h>
+#include <sys/select.h>
 #include <signal.h>
 #include <time.h>
 #define PORT 18632
+#define RAW_PORT 19100
 static int status(void){return 2;}
 static int now(void){return time(NULL)%1000000;}
 #endif
+#define RAW_CHUNK 16384
 #ifdef ESP_PLATFORM
 extern const char *printer_name(void);
 #define NAME printer_name()
@@ -418,43 +422,137 @@ static void serve(Conn *c,bool again){
   for(int i=0;i<32&&recv(c->fd,c->in,sizeof c->in,0)>0;i++){}
  }
 }
-static void worker(void *arg){
- int fd=(int)(intptr_t)arg;
- for(;;){
+static void handle_ipp_socket(int sock){
+ struct timeval tv={.tv_sec=45};
+ setsockopt(sock,SOL_SOCKET,SO_RCVTIMEO,&tv,sizeof tv);
+ setsockopt(sock,SOL_SOCKET,SO_SNDTIMEO,&tv,sizeof tv);
 #ifdef ESP_PLATFORM
-  xSemaphoreTake(accept_lock,portMAX_DELAY);
-#endif
-  int sock=accept(fd,NULL,NULL);
-#ifdef ESP_PLATFORM
-  xSemaphoreGive(accept_lock);
-  if(sock<0)vTaskDelay(50);
-#endif
-  if(sock<0)continue;
-  struct timeval tv={.tv_sec=45};
-  setsockopt(sock,SOL_SOCKET,SO_RCVTIMEO,&tv,sizeof tv);
-  setsockopt(sock,SOL_SOCKET,SO_SNDTIMEO,&tv,sizeof tv);
-#ifdef ESP_PLATFORM
-  Conn *c=heap_caps_calloc(1,sizeof *c,MALLOC_CAP_SPIRAM);
+ Conn *c=heap_caps_calloc(1,sizeof *c,MALLOC_CAP_SPIRAM);
 #else
-  Conn *c=calloc(1,sizeof *c);
+ Conn *c=calloc(1,sizeof *c);
 #endif
-  if(c){
-   for(int requests=0;requests<4;requests++){
-    memset(c,0,sizeof *c);c->fd=sock;
-    serve(c,requests<3);
-    if(!c->reuse)break;
-    fd_set ready_set;FD_ZERO(&ready_set);FD_SET(sock,&ready_set);
-    struct timeval wait={.tv_sec=2};
-    if(select(sock+1,&ready_set,NULL,NULL,&wait)<=0)break;
-   }
-   free(c);
+ if(c){
+  for(int requests=0;requests<4;requests++){
+   memset(c,0,sizeof *c);c->fd=sock;
+   serve(c,requests<3);
+   if(!c->reuse)break;
+   fd_set ready_set;FD_ZERO(&ready_set);FD_SET(sock,&ready_set);
+   struct timeval wait={.tv_sec=2};
+   if(select(sock+1,&ready_set,NULL,NULL,&wait)<=0)break;
   }
-  close(sock);
+  free(c);
  }
+ close(sock);
 }
-static int listen_ipp(void){
+static int raw_read_chunk(int sock,U *buf,int cap,int min_bytes){
+ int have=0;
+ while(have<cap){
+  if(have>=min_bytes&&have>0){
+   fd_set rfds;FD_ZERO(&rfds);FD_SET(sock,&rfds);
+   struct timeval tv={.tv_usec=200000};
+   int sel=select(sock+1,&rfds,NULL,NULL,&tv);
+   if(sel==0)break;
+   if(sel<0)return -1;
+  }
+  int r=recv(sock,buf+have,cap-have,0);
+  if(r==0)break;
+  if(r<0)return have>0?have:-1;
+  have+=r;
+ }
+ return have;
+}
+#ifdef ESP_PLATFORM
+static bool emit_raw_chunk(U *p,size_t n){
+ for(int i=0;i<6000;i++){
+  if(submit_raw(p,n))return true;
+  int s=status();
+  if(s==4||s==0||s==5){free(p);return false;}
+  vTaskDelay(pdMS_TO_TICKS(5));
+ }
+ free(p);
+ return false;
+}
+#endif
+// Lightweight TCP 9100 raw pass-through for legacy clients (e.g. Windows 7
+// with the official HP LaserJet 1020 driver sending native ZjStream).
+static void handle_raw_socket(int sock){
+ struct timeval tv={.tv_sec=30};
+ setsockopt(sock,SOL_SOCKET,SO_RCVTIMEO,&tv,sizeof tv);
+ setsockopt(sock,SOL_SOCKET,SO_SNDTIMEO,&tv,sizeof tv);
+#ifdef ESP_PLATFORM
+ U *buf=heap_caps_malloc(RAW_CHUNK,MALLOC_CAP_SPIRAM);
+#else
+ U *buf=malloc(RAW_CHUNK);
+#endif
+ if(!buf){close(sock);return;}
+ // Read initial bytes before claiming the printer so 0-byte port probes
+ // (e.g. Windows Standard TCP/IP Port setup) succeed without touching busy.
+ int n=raw_read_chunk(sock,buf,RAW_CHUNK,4);
+ if(n<=0||(buf[0]!=0x1b&&(n<4||memcmp(buf,"JZJZ",4)))){
+  free(buf);close(sock);return;
+ }
+ bool acquired=false;
+ for(int w=0;w<600;w++){
+  if(!atomic_flag_test_and_set(&lock)){
+   if(js==3&&now()-created>120){js=8;done=now();busy=false;}
+   if(!busy&&ready()){busy=true;acquired=true;atomic_flag_clear(&lock);break;}
+   bool offline=!ready();
+   atomic_flag_clear(&lock);
+   if(offline)break;
+  }
+#ifdef ESP_PLATFORM
+  vTaskDelay(pdMS_TO_TICKS(50));
+#else
+  usleep(50000);
+#endif
+ }
+ if(!acquired){free(buf);close(sock);return;}
+#ifdef ESP_PLATFORM
+ int64_t t_start=esp_timer_get_time();
+ printer_job_usb_reset();
+ bool ok=emit_raw_chunk(buf,n);
+ buf=NULL;
+ while(ok){
+  buf=heap_caps_malloc(RAW_CHUNK,MALLOC_CAP_SPIRAM);
+  if(!buf){ok=false;break;}
+  n=raw_read_chunk(sock,buf,RAW_CHUNK,1);
+  if(n<=0){free(buf);buf=NULL;if(n<0)ok=false;break;}
+  ok=emit_raw_chunk(buf,n);
+  buf=NULL;
+ }
+ if(ok&&printer_wait_idle()){
+  printer_raw_done();
+  int64_t total_ms=(esp_timer_get_time()-t_start)/1000;
+  int64_t usb_ms=printer_job_usb_us()/1000;
+  last_net=(int)(total_ms>usb_ms?total_ms-usb_ms:0);
+  last_cpu=0;
+  last_usb=(int)usb_ms;
+ }
+#else
+ static int raw_seq;
+ char file[64];snprintf(file,sizeof file,"tests/raw-%d.zjs",++raw_seq);
+ FILE *f=fopen(file,"wb");
+ bool ok=f&&fwrite(buf,1,n,f)==(size_t)n;
+ while(ok){
+  n=raw_read_chunk(sock,buf,RAW_CHUNK,1);
+  if(n<=0){if(n<0)ok=false;break;}
+  if(fwrite(buf,1,n,f)!=(size_t)n)ok=false;
+ }
+ if(f)fclose(f);
+ free(buf);
+#endif
+ while(atomic_flag_test_and_set(&lock)){
+#ifdef ESP_PLATFORM
+  vTaskDelay(1);
+#endif
+ }
+ done=now();busy=false;
+ atomic_flag_clear(&lock);
+ close(sock);
+}
+static int listen_tcp(int port){
  int fd=socket(AF_INET,SOCK_STREAM,0),one=1;
- struct sockaddr_in sa={.sin_family=AF_INET,.sin_port=htons(PORT)};
+ struct sockaddr_in sa={.sin_family=AF_INET,.sin_port=htons(port)};
 #ifndef ESP_PLATFORM
  sa.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
 #endif
@@ -464,15 +562,38 @@ static int listen_ipp(void){
  return fd;
 }
 #ifdef ESP_PLATFORM
+static void worker(void *arg){
+ int fd=(int)(intptr_t)arg;
+ for(;;){
+  xSemaphoreTake(accept_lock,portMAX_DELAY);
+  int sock=accept(fd,NULL,NULL);
+  xSemaphoreGive(accept_lock);
+  if(sock<0){vTaskDelay(50);continue;}
+  handle_ipp_socket(sock);
+ }
+}
+static void raw_worker(void *arg){
+ int fd=(int)(intptr_t)arg;
+ for(;;){
+  int sock=accept(fd,NULL,NULL);
+  if(sock<0){vTaskDelay(50);continue;}
+  handle_raw_socket(sock);
+ }
+}
 bool start_ipp(void){
  U mac[6];esp_read_mac(mac,ESP_MAC_WIFI_STA);
  snprintf(uuid+33,sizeof(uuid)-33,"%02x%02x%02x%02x%02x%02x",mac[0],mac[1],mac[2],mac[3],mac[4],mac[5]);
- int fd=listen_ipp();if(fd<0){ESP_LOGE("IPP","listen failed");return false;}
+ int fd=listen_tcp(PORT);if(fd<0){ESP_LOGE("IPP","listen failed");return false;}
  accept_lock=xSemaphoreCreateMutex();if(!accept_lock){close(fd);return false;}
  int workers=0;
  for(int i=0;i<4;i++)
   if(xTaskCreatePinnedToCore(worker,"ipp",8192,(void*)(intptr_t)fd,3,NULL,0)==pdPASS)workers++;
  if(!workers||mdns_init()!=ESP_OK)return false;
+ int rfd=listen_tcp(RAW_PORT);
+ if(rfd<0||xTaskCreatePinnedToCore(raw_worker,"raw9100",4096,(void*)(intptr_t)rfd,3,NULL,0)!=pdPASS){
+  if(rfd>=0)close(rfd);
+  ESP_LOGW("IPP","raw 9100 unavailable");
+ }
  mdns_hostname_set("hp1020-hd");mdns_instance_name_set(NAME);
  return true;
 }
@@ -500,5 +621,16 @@ void advertise(bool enabled){
  ESP_ERROR_CHECK_WITHOUT_ABORT(mdns_service_subtype_add_for_host(name,"_ipp","_tcp",NULL,"_print"));
 }
 #else
-int main(void){signal(SIGPIPE,SIG_IGN);int fd=listen_ipp();if(fd<0)return 1;worker((void*)(intptr_t)fd);}
+int main(void){
+ signal(SIGPIPE,SIG_IGN);
+ int fd=listen_tcp(PORT),rfd=listen_tcp(RAW_PORT);
+ if(fd<0||rfd<0)return 1;
+ int hi=(fd>rfd?fd:rfd)+1;
+ for(;;){
+  fd_set rfds;FD_ZERO(&rfds);FD_SET(fd,&rfds);FD_SET(rfd,&rfds);
+  if(select(hi,&rfds,NULL,NULL,NULL)<=0)continue;
+  if(FD_ISSET(fd,&rfds)){int s=accept(fd,NULL,NULL);if(s>=0)handle_ipp_socket(s);}
+  if(FD_ISSET(rfd,&rfds)){int s=accept(rfd,NULL,NULL);if(s>=0)handle_raw_socket(s);}
+ }
+}
 #endif

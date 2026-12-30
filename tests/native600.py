@@ -326,3 +326,38 @@ for width, height in [(9916, 7012), (9921, 7015), (9928, 7018)]:
     job += 1
     assert pathlib.Path(f'tests/job-{job}.zjs').read_bytes() == expected, (width, height)
 print('Matched asymmetric 1200x600 PWG A4 clipping, repeated boundaries and dithering')
+
+# Verify TCP 9100 raw ZjStream pass-through (127.0.0.1:19100 on host):
+# 0-byte port probe, non-printer garbage rejection, fragmented header + multi-chunk streaming.
+import socket
+for p in pathlib.Path('tests').glob('raw-*.zjs'):
+    p.unlink()
+
+def send_raw(chunks):
+    with socket.create_connection(('127.0.0.1', 19100), timeout=5) as s:
+        for ch in chunks:
+            s.sendall(ch)
+        s.shutdown(socket.SHUT_WR)
+        while s.recv(64):
+            pass
+
+# 1. 0-byte probe (Windows Standard TCP/IP Port discovery) and non-printer garbage must not emit files.
+send_raw([])
+send_raw([b'GET / HTTP/1.1\r\nHost: localhost\r\n\r\n'])
+assert not list(pathlib.Path('tests').glob('raw-*.zjs'))
+
+# 2. Multi-chunk PJL+ZjStream with 1-byte fragmented prefix (> 40 KiB, crossing multiple 16 KiB buffers).
+pjl_payload = ref1200[0] + (b'\x00' * 40000)
+send_raw([pjl_payload[i:i + 1] for i in range(6)] + [pjl_payload[6:20000], pjl_payload[20000:]])
+raw1 = pathlib.Path('tests/raw-1.zjs')
+assert raw1.read_bytes() == pjl_payload
+
+# 3. Raw JZJZ stream without PJL wrapper (> 20 KiB).
+zjs_only = ref1200[0][ref1200[0].index(b'JZJZ'):] + (b'\xaa' * 25000)
+send_raw([zjs_only[:2], zjs_only[2:17000], zjs_only[17000:]])
+raw2 = pathlib.Path('tests/raw-2.zjs')
+assert raw2.read_bytes() == zjs_only
+
+raw1.unlink()
+raw2.unlink()
+print('Matched TCP 9100 raw ZjStream streaming, 0-byte probe and garbage rejection')

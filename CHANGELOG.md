@@ -1,5 +1,13 @@
 # 版本记录
 
+## 2.4.16 · 新增轻量 TCP 9100 Raw ZjStream 透传（支持 Windows 7 官方驱动直打）
+
+- 在 `main/ipp.c` 与 `main/printer.c` 新增轻量 TCP `9100` 端口（Raw / AppSocket / HP JetDirect）流式透传任务：
+  - 按 `16 KiB` PSRAM 分块直接流式送往 USB 打印机双缓冲 Bulk OUT（不将整份多页作业缓存在内存），完整支持 Windows 7 等未内置 Microsoft IPP Class Driver 的旧系统安装 HP LaserJet 1020 官方驱动直接打印（原生 1200×600 ZjStream，零板端转码开销）；
+  - 首包接收前不抢占打印机锁，兼容 Windows「Standard TCP/IP 端口」添加时的 0 字节端口探测，并校验 `ESC`（PJL/PCL）或 `JZJZ` 头过滤非打印探测流量；
+  - 复用 `ipp.c` 的 `lock` / `busy` 互斥锁，确保与 AirPrint、网页打印和 OTA 升级完全互不冲突；
+  - 在 `tests/native600.py` 新增 TCP `9100` 回归测试（覆盖 0 字节探测、非法 HTTP 流量拒绝、分片头与跨 16 KiB 多块 PJL/ZjStream 逐字节透传），并在 `README.md` 与 `docs/INSTALL.md` 补充 Windows 7 配置步骤。
+
 ## 2.4.15 · 内部 SRAM 位平面行环加速（Mac / iPhone 满速零停顿连打）与 1200×600 PWG 支持
 
 - 重写 1200 dpi 解码与纵向合并热路径（`main/drivers/hp1020/raster.c`），在输出 ZjStream 逐字节完全一致（零画质损失）且无需改动任何 Mac/iPhone 设置的前提下，彻底消除 macOS AirPrint 连续多页打印时的页间停顿：
